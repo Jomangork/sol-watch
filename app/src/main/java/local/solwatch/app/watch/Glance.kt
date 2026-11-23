@@ -1,0 +1,97 @@
+package local.solwatch.app.watch
+
+import org.json.JSONObject
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** What `/me` says that the widget shows. Money is in millions of dollars, as the game reports it. */
+data class MeInfo(
+    val id: Long, val name: String, val money: Double?, val incomeRate: Double?, val settledDay: Double?, val gameDay: Double?,
+)
+
+object GlanceParse {
+    fun me(body: String): MeInfo? {
+        val o = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        if (!o.has("id") || o.isNull("id")) return null
+        fun num(k: String) = o.optDouble(k, Double.NaN).takeUnless { it.isNaN() }
+        return MeInfo(o.optLong("id"), o.optString("name", ""), num("money"), num("incomeRate"), num("settledDay"), num("gameDay"))
+    }
+}
+
+/** One of our craft on its way: name, where to, and when it arrives (Unix ms). */
+data class Trip(val name: String, val to: String, val atMs: Long)
+
+/** The current research, as the widget shows it. [progress] is 0..1 or null when unknown. */
+data class ResearchGlance(val name: String, val progress: Double?, val doneMs: Long?)
+
+/**
+ * The few company figures the home-screen widget shows, built from reads the app makes anyway: `/me` (company name, money,
+ * income), `/research` (the current job) and `/craft` (our craft in flight). Any part may be missing until its first read.
+ */
+data class Glance(
+    val company: String = "",
+    /** Money now, in millions of dollars: the figure at the last settlement plus income since (as /me's own description says). */
+    val moneyMillions: Double? = null,
+    val incomePerDayMillions: Double? = null,
+    val research: ResearchGlance? = null,
+    val tripsUnderWay: Int = 0,
+    val trips: List<Trip> = emptyList(),
+) {
+    companion object {
+        fun build(
+            nowMs: Long,
+            me: MeInfo?,
+            job: ResearchJob?,
+            techName: String?,
+            craft: List<CraftMission>?,
+            clock: GameClock?,
+            placeName: (String) -> String,
+        ): Glance {
+            val gameNow = clock?.gameDayAt(nowMs) ?: me?.gameDay
+            val money = when {
+                me?.money == null -> null
+                me.incomeRate != null && me.settledDay != null && gameNow != null -> me.money + me.incomeRate * (gameNow - me.settledDay)
+                else -> me.money
+            }
+            val research = job?.let {
+                val progress = if (gameNow != null && it.completeDay > it.startDay) ((gameNow - it.startDay) / (it.completeDay - it.startDay)).coerceIn(0.0, 1.0) else null
+                ResearchGlance(techName ?: it.techId, progress, clock?.realMsFor(it.completeDay))
+            }
+            val flying = if (craft == null || me == null || clock == null || gameNow == null) emptyList() else craft
+                .filter { it.companyId == me.id && it.outcome.isEmpty() && it.arriveDay > gameNow && it.launchDay <= gameNow }
+                .sortedBy { it.arriveDay }
+            return Glance(
+                company = me?.name.orEmpty(),
+                moneyMillions = money,
+                incomePerDayMillions = me?.incomeRate,
+                research = research,
+                tripsUnderWay = flying.size,
+                trips = flying.take(3).map { Trip(it.name, placeName(it.destinationId), clock!!.realMsFor(it.arriveDay)) },
+            )
+        }
+    }
+}
+
+/** Short wording for the widget. */
+object GlanceText {
+    /** $M figures as the game shows them: $662M, $50.15B. */
+    fun money(millions: Double): String =
+        if (abs(millions) >= 1000) "$" + "%.2f".format(java.util.Locale.ROOT, millions / 1000) + "B" else "$" + "%.0f".format(java.util.Locale.ROOT, millions) + "M"
+
+    /** Income per day with its sign: +$1.10B/day. */
+    fun income(millions: Double): String = (if (millions >= 0) "+" else "-") + money(abs(millions)) + "/day"
+
+    /** Real time left: "now", "35m", "9h 42m", "4d". */
+    fun left(ms: Long): String {
+        val hours = ms / 3_600_000.0
+        return when {
+            ms <= 0 -> "now"
+            hours < 1 -> "${(hours * 60).roundToInt().coerceAtLeast(1)}m"
+            hours < 48 -> "${hours.toInt()}h ${((hours % 1) * 60).roundToInt().coerceAtMost(59)}m"
+            else -> "${(hours / 24).roundToInt()}d"
+        }
+    }
+
+    /** A place or body id as plain words when no name is known: "churyumov_gerasimenko" becomes "Churyumov Gerasimenko". */
+    fun tidy(id: String): String = id.replace('_', ' ').split(' ').filter { it.isNotEmpty() }.joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+}

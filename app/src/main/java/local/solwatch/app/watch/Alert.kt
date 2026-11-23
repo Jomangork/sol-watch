@@ -1,0 +1,22 @@
+package local.solwatch.app.watch
+
+/** How loudly an alert should arrive. The user can still set each kind to loud, quiet or off. */
+enum class Priority { URGENT, NORMAL, LOW }
+
+/**
+ * One thing worth telling the user. Structured, never an emoji line.
+ *
+ * [key] makes it fire once: the same key never produces a second notification, even after a restart.
+ * [gameDay] is when it happened in game days (1 game day = 1 real hour); [realMs] is the same moment in Unix ms.
+ */
+data class Alert(
+    val kind: String,
+    val priority: Priority,
+    val title: String,
+    val text: String,
+    val gameDay: Double,
+    val realMs: Long,
+    val key: String,
+    val source: String,
+    val topic: String,
+)

@@ -1,0 +1,63 @@
+package local.solwatch.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import local.solwatch.app.service.Graph
+import local.solwatch.app.watch.Accents
+import local.solwatch.app.watch.ClockMode
+import local.solwatch.app.watch.ThemeMode
+
+/** Theme (Dark, Light, System), accent colour (the game's six names) and clock style. Changes apply at once. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun LookCard() {
+    val context = LocalContext.current
+    val look by Graph.lookState
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Section("Theme") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ThemeMode.values().forEach { m ->
+                FilterChip(selected = look.mode == m, onClick = { Graph.setLook(context, look.copy(mode = m)) }, label = { Text(m.label) })
+            }
+        }
+        Text("System follows the phone's own dark or light setting.", style = MaterialTheme.typography.bodySmall)
+    }
+    Section("Accent colour") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Accents.all.forEach { a ->
+                FilterChip(
+                    selected = look.accent == a.id,
+                    onClick = { Graph.setLook(context, look.copy(accent = a.id)) },
+                    leadingIcon = { Row(Modifier.size(14.dp).clip(CircleShape).background(Color(0xFF000000.toInt() or a.rgb))) {} },
+                    label = { Text(a.label) },
+                )
+            }
+        }
+        Text("The colour names are the game's own interface themes.", style = MaterialTheme.typography.bodySmall)
+    }
+    Section("Clock") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ClockMode.values().forEach { c ->
+                FilterChip(selected = look.clock == c, onClick = { Graph.setLook(context, look.copy(clock = c)) }, label = { Text(c.label) })
+            }
+        }
+        Text("Used for every time the app shows: alerts, the calendar, quiet hours and the Watch screen.", style = MaterialTheme.typography.bodySmall)
+    }
+    }
+}

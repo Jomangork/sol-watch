@@ -1,0 +1,933 @@
+package local.solwatch.app.watch
+
+import local.solwatch.app.data.ApiResult
+import local.solwatch.app.data.PauseReason
+import local.solwatch.app.data.OutageTracker
+import local.solwatch.app.data.SolApi
+import local.solwatch.app.data.TimeSource
+import org.json.JSONException
+import org.json.JSONObject
+
+/**
+ * Joins the fetch layer, the scheduler and the research watcher. One [step] = "do whatever is due now".
+ * No threads and no sleeping: the caller (a background service later) calls [step], then sleeps until
+ * [Step.nextWakeMs]. Call it from a background thread, because reads block on the network.
+ *
+ * Two clocks, kept apart on purpose: [time] is the one the fetch layer uses (it can be monotonic, and API pauses
+ * are in its terms); [wallMs] is Unix time, which the game clock and the watcher use.
+ *
+ * Reads are spent carefully: `/company` (12 KiB, never 304) is read on its own interval, when `/research` really
+ * changed, and while a "lab idle" check is waiting, not on every research poll.
+ * Only the checks with a handler here run; the others in [Check] are not wired yet and are never read.
+ */
+class Runner(
+    private val api: SolApi,
+    private val time: TimeSource,
+    private val wallMs: () -> Long,
+    /** Where history and watcher state are kept; null = nothing is remembered (tests). */
+    private val store: Store? = null,
+    /** Comes back from the store when it has a saved state (so a restart repeats nothing); a damaged one is ignored. */
+    val book: CalendarBook = CalendarBook(store),
+    val reminders: ReminderBook = ReminderBook(store),
+    val countdown: CountdownWatcher = store?.let { st ->
+        runCatching { st.loadState(STATE_COUNTDOWN)?.let { CountdownWatcher.restore(it) } }.getOrNull()
+    } ?: CountdownWatcher(),
+    val watcher: ResearchWatcher = store?.let { st ->
+        runCatching { st.loadState(STATE_RESEARCH)?.let { ResearchWatcher.restore(it) } }.getOrNull()
+    } ?: ResearchWatcher(),
+    val scheduler: Scheduler = Scheduler(),
+    private val outage: OutageTracker = OutageTracker(),
+) {
+    data class Step(
+        val alerts: List<Alert>,
+        val reads: Int,
+        /** When to call [step] again, in the [time] clock's terms; null when everything is Off. */
+        val nextWakeMs: Long?,
+        /** Why reading stopped early (key problem, rate limit pause), or null. */
+        val stoppedBecause: String?,
+        /** Set when saving failed (disk full, damaged database). Alerts are still returned. */
+        val storeError: String? = null,
+        /** On the first step after the app starts: how long the app was off (from the saved time of its last step), else 0. */
+        val gapMs: Long = 0,
+    )
+
+    private var clock: GameClock? = null
+    private var clockAt = Long.MIN_VALUE
+    private var names: TechNames? = null
+    private var namesAt = Long.MIN_VALUE
+    private var snapshot: ResearchSnapshot? = null
+    private var queue: List<QueuedTech>? = null
+    private var companyDates: CompanyDates? = null
+
+    /** Predicted "storage full" and "stock runs out" moments from the last Industry read, for the Today timeline. */
+    fun forecasts(): List<Forecast> = (storage.forecasts + stockRun.forecasts).sortedBy { it.atMs }
+
+    private var meInfo: MeInfo? = null
+    private var lastCraft: List<CraftMission>? = null
+
+    /** The company figures for the home-screen widget, from the reads already made. No reads. */
+    fun glance(): Glance = Glance.build(
+        wallMs(), meInfo, snapshot?.job, snapshot?.job?.let { (names ?: TechNames()).name(it.techId) }, lastCraft, clock,
+    ) { id -> placeNames[id] ?: GlanceText.tidy(id) }
+
+    /** The calendar as the user sees it: passed entries stay until dismissed. For the calendar screen. */
+    val calendar: List<CalendarEntry> get() = book.visible()
+
+    private val alerts = ArrayList<Alert>()
+    private var reads = 0
+    private var stopped: String? = null
+    private var stepNo = 0
+    private var queueStep = -1
+
+    fun step(set: IntervalSet): Step {
+        stepNo++
+        val gap = if (firstStep) {
+            firstStep = false
+            lastStepBeforeStart?.let { maxOf(0L, wallMs() - it) } ?: 0L
+        } else 0L
+        alerts.clear()
+        reads = 0
+        stopped = null
+        val active = IntervalSet(set.seconds.filterKeys { it in HANDLED })
+
+        for (check in scheduler.due(time.nowMs(), active)) {
+            if (stopped != null) break
+            when (check) {
+                Check.RESEARCH -> doResearch()
+                Check.COMPANY -> doCompany()
+                Check.CALENDAR -> doCalendar()
+                Check.CHAT -> doChat()
+                Check.FLEETS_MAP -> doFleetMap()
+                Check.FLEETS -> doFleets()
+                Check.CRAFT -> doCraft()
+                Check.ME -> doMe()
+                Check.INDUSTRY -> doIndustry()
+                Check.DEFENSE -> doDefense()
+                Check.CONTRACTS -> doContracts()
+                Check.FACTIONS -> doFactions()
+                Check.ACCOUNT -> doAccount()
+                Check.RULES -> doRules()
+                else -> Unit
+            }
+        }
+        if (stopped == null) doTick()
+        if (Check.CALENDAR in active.seconds) updateCalendar()
+
+        if (stopped == null) alerts += evaluateMyAlerts()
+        while (true) alerts += (external.poll() ?: break)
+
+        val wake = listOfNotNull(
+            scheduler.nextWakeMs(active),
+            watcher.nextDueMs()?.let { time.nowMs() + (it - wallMs()) },
+            if (Check.CALENDAR in active.seconds) countdown.nextDueMs(calendar)?.let { time.nowMs() + (it - wallMs()) } else null,
+            if (Check.CALENDAR in active.seconds) reminders.nextDueMs(calendar)?.let { time.nowMs() + (it - wallMs()) } else null,
+        ).minOrNull()
+        val storeError = persist()
+        return Step(ArrayList(alerts), reads, wake, stopped, storeError, gap)
+    }
+
+    private var lastSavedState: String? = null
+    private val savedJson = HashMap<String, String>()
+
+    private fun saveIfChanged(st: Store, name: String, json: String) {
+        if (savedJson[name] == json) return
+        st.saveState(name, json)
+        savedJson[name] = json
+    }
+    private var lastSavedCountdown: String? = null
+    private var firstStep = true
+    private var lastMetaWriteMs: Long? = null
+    private val lastStepBeforeStart: Long? = runCatching {
+        store?.loadState(STATE_META)?.let { JSONObject(it).getLong("lastStepMs") }
+    }.getOrNull()
+
+    /**
+     * History first, then state. Both are safe to repeat: an alert key is stored once, and a state saved late only
+     * means the same alert is found again and dropped by its key. Never throws.
+     */
+    private fun persist(): String? {
+        val st = store ?: return null
+        return try {
+            val now = wallMs()
+            alerts.forEach { st.saveAlert(it, now) }
+            val json = watcher.snapshotJson()
+            if (json != lastSavedState) {
+                st.saveState(STATE_RESEARCH, json)
+                lastSavedState = json
+            }
+            saveIfChanged(st, STATE_CHAT, chat.snapshotJson())
+            saveIfChanged(st, STATE_CRAFT, craft.snapshotJson())
+            saveIfChanged(st, STATE_COMBAT, combat.snapshotJson())
+            saveIfChanged(st, STATE_OWN, ownFleets.snapshotJson())
+            saveIfChanged(st, STATE_YARD, yard.snapshotJson())
+            saveIfChanged(st, STATE_STORAGE, storage.snapshotJson())
+            saveIfChanged(st, STATE_STOCK, stockRun.snapshotJson())
+            saveIfChanged(st, STATE_SITES, siteRun.snapshotJson())
+            saveIfChanged(st, STATE_CONSTRUCTION, construction.snapshotJson())
+            saveIfChanged(st, STATE_COMPANY, companyWatch.snapshotJson())
+            saveIfChanged(st, STATE_POWER, powerWatch.snapshotJson())
+            saveIfChanged(st, STATE_HAZARDS, hazards.snapshotJson())
+            saveIfChanged(st, STATE_CONTRACTS, contractsWatch.snapshotJson())
+            saveIfChanged(st, STATE_BALLOT, ballotWatch.snapshotJson())
+            saveIfChanged(st, STATE_GAMEVERSION, gameVersion.snapshotJson())
+            saveIfChanged(st, STATE_NEWPLACES, newPlaces.snapshotJson())
+            saveIfChanged(st, STATE_GIFT, giftWatch.snapshotJson())
+            saveIfChanged(st, STATE_FLIGHTS, fleetFlights.snapshotJson())
+            saveIfChanged(st, STATE_ELEVATOR, elevatorCargo.snapshotJson())
+            saveIfChanged(st, STATE_DEALS, dealsWatch.snapshotJson())
+            saveIfChanged(st, STATE_MYALERTS, myEngine.snapshotJson())
+            saveIfChanged(st, STATE_SECTIONS, JSONObject().also { o -> missingSections.forEach { (k, v) -> o.put(k, v) } }.toString())
+            val cd = countdown.snapshotJson()
+            if (cd != lastSavedCountdown) {
+                st.saveState(STATE_COUNTDOWN, cd)
+                lastSavedCountdown = cd
+            }
+            if (lastMetaWriteMs?.let { now - it < META_EVERY_MS } != true) {
+                st.saveState(STATE_META, JSONObject().put("lastStepMs", now).toString())
+                lastMetaWriteMs = now
+            }
+            null
+        } catch (e: Exception) {
+            e.javaClass.simpleName
+        }
+    }
+
+    // ---- checks ----
+
+    private fun doResearch() {
+        if (!ensureClock(Check.RESEARCH)) return
+        ensureNames(Check.RESEARCH)
+        val result = read("/research", Check.RESEARCH) ?: return
+        val snap = try {
+            Parsers.research(bodyOf(result))
+        } catch (e: JSONException) {
+            return badData(Check.RESEARCH)
+        }
+        snapshot = snap
+        if (result is ApiResult.Ok || queue == null) refreshQueue(Check.RESEARCH)
+        feedWatcher()
+        scheduler.done(Check.RESEARCH, time.nowMs())
+    }
+
+    /** `/me` (about 300 bytes): company name, money and income for the widget; also gives our company id. */
+    private fun doMe() {
+        if (!ensureClock(Check.ME)) return
+        val result = read("/me", Check.ME) ?: return
+        val info = GlanceParse.me(bodyOf(result)) ?: return badData(Check.ME)
+        meInfo = info
+        myId = info.id
+        myIdAt = time.nowMs()
+        scheduler.done(Check.ME, time.nowMs())
+    }
+
+    private fun doCompany() {
+        if (!ensureClock(Check.COMPANY)) return
+        ensureNames(Check.COMPANY)
+        if (queueStep != stepNo && !refreshQueue(Check.COMPANY)) return // already read this step: don't download it twice
+        feedWatcher()
+        scheduler.done(Check.COMPANY, time.nowMs())
+        // a due-time read just after the next construction finishes, so the ordinary read can stay slow (the yard pattern)
+        scheduler.clearTimer(Check.COMPANY)
+        construction.nextDueMs(wallMs(), clock)?.let { scheduler.setTimer(Check.COMPANY, time.nowMs() + (it - wallMs())) }
+    }
+
+    /** `/defense` (about 4 KiB, 304 when unchanged): hazard forecasts, damage to us, debris in low Earth orbit. A timer reads it again when a forecast lands or a repair mark is due. */
+    private fun doDefense() {
+        if (!ensureClock(Check.DEFENSE) || !ensureMe(Check.DEFENSE)) return
+        ensurePlaces(Check.DEFENSE)
+        ensureOurPlaces(Check.DEFENSE)
+        val result = read("/defense", Check.DEFENSE) ?: return
+        val state = try {
+            DefenseParse.parse(bodyOf(result))
+        } catch (e: JSONException) {
+            return badData(Check.DEFENSE)
+        }
+        val ctx = HazardContext(
+            myId, allyIds, ourPlaces ?: emptySet(), missionNamesNow, snapshot?.known ?: emptySet(), safeModeNow, placeNames,
+            allyIds.associateWith { companyNames[it] ?: "An ally" },
+        )
+        alerts += hazards.update(state, ctx, clock, wallMs())
+        hazardsKnown = true
+        scheduler.done(Check.DEFENSE, time.nowMs())
+        scheduler.clearTimer(Check.DEFENSE)
+        hazards.nextDueMs(clock, wallMs())?.let { scheduler.setTimer(Check.DEFENSE, time.nowMs() + (it - wallMs())) }
+    }
+
+    /** `/contracts` (about 1.6 KiB on the wire, 304 when unchanged): the board digest, our results, alliance jobs. */
+    private fun doContracts() {
+        if (!ensureClock(Check.CONTRACTS) || !ensureMe(Check.CONTRACTS)) return
+        val result = read("/contracts", Check.CONTRACTS) ?: return
+        val state = try {
+            ContractsParse.parse(bodyOf(result))
+        } catch (e: JSONException) {
+            return badData(Check.CONTRACTS)
+        }
+        alerts += contractsWatch.update(state, myId, contractFilter, clock, wallMs())
+        scheduler.done(Check.CONTRACTS, time.nowMs())
+    }
+
+    /** `/factions` (about 5 KiB): deals offered to us, answers to our proposals, expiry reminders, ship broker listings. */
+    private fun doFactions() {
+        if (!ensureClock(Check.FACTIONS) || !ensureMe(Check.FACTIONS)) return
+        ensurePlaces(Check.FACTIONS)
+        val result = read("/factions", Check.FACTIONS) ?: return
+        val state = try {
+            FactionsParse.parse(bodyOf(result))
+        } catch (e: JSONException) {
+            return badData(Check.FACTIONS)
+        }
+        runCatching { BallotParse.parse(bodyOf(result)) }.getOrNull()?.let { b ->
+            ballotNow = b
+            alerts += ballotWatch.update(b, clock, wallMs())
+        }
+        alerts += dealsWatch.update(state, placeNames, goods?.mapValues { it.value.name } ?: emptyMap(), clock, wallMs()) { good, place -> stockQtyNow["$place|$good"] }
+        scheduler.done(Check.FACTIONS, time.nowMs())
+        scheduler.clearTimer(Check.FACTIONS)
+        dealsWatch.nextDueMs(state, clock)?.let { scheduler.setTimer(Check.FACTIONS, time.nowMs() + (it - wallMs())) }
+    }
+
+    /** `/reference` (about 1.5 KiB, 304 when unchanged): a changed rules version means a new game version; places and goods are then read again. */
+    private fun doRules() {
+        val result = read("/reference", Check.RULES, optional = true) ?: return
+        val version = try {
+            RulesParse.version(bodyOf(result))
+        } catch (e: JSONException) {
+            return badData(Check.RULES)
+        }
+        if (gameVersion.changedFrom(version)) { placesAt = 0L; goodsAt = 0L } // read the reference data again at once
+        alerts += gameVersion.update(version, wallMs())
+        scheduler.done(Check.RULES, time.nowMs())
+    }
+
+    /** `/account` (about 0.4 KiB): the daily login gift. A timer reads it again at the last-call mark. */
+    private fun doAccount() {
+        val result = read("/account", Check.ACCOUNT, optional = true) ?: return
+        val streak = try {
+            AccountParse.streak(bodyOf(result))
+        } catch (e: JSONException) {
+            return badData(Check.ACCOUNT)
+        }
+        alerts += giftWatch.update(streak, wallMs())
+        scheduler.done(Check.ACCOUNT, time.nowMs())
+        scheduler.clearTimer(Check.ACCOUNT)
+        giftWatch.nextDueMs(wallMs())?.let { scheduler.setTimer(Check.ACCOUNT, time.nowMs() + (it - wallMs())) }
+    }
+
+    private fun doCalendar() {
+        if (!ensureClock(Check.CALENDAR, force = true)) return
+        scheduler.done(Check.CALENDAR, time.nowMs())
+    }
+
+    /** Rebuilds the calendar from what has been read and sends any countdown warning that is due. No reads. */
+    private fun updateCalendar() {
+        val c = clock ?: return
+        val now = wallMs()
+        val built = Calendar.build(c, now, companyDates, snapshot?.job, names ?: TechNames(), yard.items(), unitNames, placeNames, powerRulesDay, hazards.repairsDue(), ballotNow)
+        val refreshed = HashSet<CalendarSource>().apply {
+            add(CalendarSource.RULES)
+            if (powerRulesDay != null) add(CalendarSource.POWER)
+            if (hazardsKnown) add(CalendarSource.DEFENSE)
+            if (ballotNow != null) add(CalendarSource.FACTIONS)
+            if (companyDates != null) add(CalendarSource.COMPANY)
+            if (snapshot != null) add(CalendarSource.RESEARCH)
+            if (yardKnown) add(CalendarSource.FLEETS)
+        }
+        book.merge(built, now, refreshed)
+        alerts += countdown.check(book.visible(), now)
+        alerts += reminders.check(book.visible(), now)
+    }
+
+    private fun doTick() {
+        val due = watcher.nextDueMs() ?: return
+        if (due > wallMs()) return
+        val c = clock ?: return
+        if (watcher.waitingOnIdle() && refreshQueue(Check.RESEARCH)) feedWatcher()
+        alerts += watcher.tick(wallMs(), names ?: TechNames(), c)
+    }
+
+    private fun feedWatcher() {
+        val c = clock ?: return
+        val s = snapshot ?: return
+        alerts += watcher.update(s, queue ?: emptyList(), names ?: TechNames(), c, wallMs())
+    }
+
+    // ---- chat and combat ----
+
+    /** The chat switches (set by the screen). Both Off = no chat read at all. */
+    /** What the user ignores (set by the screen each turn). */
+    @Volatile var ignore: IgnoreSettings = IgnoreSettings()
+
+    @Volatile var chatGlobal: Boolean = true
+    @Volatile var chatAlliance: Boolean = true
+
+    /** The company names whose logos are known (a name with no logo counts as known). Set by the service. */
+    @Volatile var logoNames: () -> Set<String> = { emptySet() }
+    /** Gets the logos read from `/companies` (name to saved logo, empty when none). Set by the service. */
+    @Volatile var onLogos: (Map<String, String>) -> Unit = {}
+    private var logosTriedAt = Long.MIN_VALUE
+    val chat: ChatWatcher = restoreOr(STATE_CHAT, { ChatWatcher.restore(it) }) { ChatWatcher() }
+    val combat: CombatWatcher = restoreOr(STATE_COMBAT, { CombatWatcher.restore(it) }) { CombatWatcher() }
+    val ownFleets: OwnFleetsWatcher = restoreOr(STATE_OWN, { OwnFleetsWatcher.restore(it) }) { OwnFleetsWatcher() }
+    val yard: YardWatcher = restoreOr(STATE_YARD, { YardWatcher.restore(it) }) { YardWatcher() }
+    private var yardKnown = false
+    val storage: StorageWatcher = restoreOr(STATE_STORAGE, { StorageWatcher.restore(it) }) { StorageWatcher() }
+    val stockRun: StockWatcher = restoreOr(STATE_STOCK, { StockWatcher.restore(it) }) { StockWatcher() }
+    val siteRun: SiteWatcher = restoreOr(STATE_SITES, { SiteWatcher.restore(it) }) { SiteWatcher() }
+    val construction: ConstructionWatcher = restoreOr(STATE_CONSTRUCTION, { ConstructionWatcher.restore(it) }) { ConstructionWatcher() }
+    val companyWatch: CompanyWatcher = restoreOr(STATE_COMPANY, { CompanyWatcher.restore(it) }) { CompanyWatcher() }
+    val powerWatch: PowerWatcher = restoreOr(STATE_POWER, { PowerWatcher.restore(it) }) { PowerWatcher() }
+    val fleetFlights: TripWatcher = restoreOr(STATE_FLIGHTS, { TripWatcher.restore(it, true) }) { TripWatcher(true) }
+    val elevatorCargo: TripWatcher = restoreOr(STATE_ELEVATOR, { TripWatcher.restore(it, false) }) { TripWatcher(false) }
+    val gameVersion: GameVersionWatcher = restoreOr(STATE_GAMEVERSION, { GameVersionWatcher.restore(it) }) { GameVersionWatcher() }
+    val newPlaces: NewPlacesWatcher = restoreOr(STATE_NEWPLACES, { NewPlacesWatcher.restore(it) }) { NewPlacesWatcher() }
+    val ballotWatch: BallotWatcher = restoreOr(STATE_BALLOT, { BallotWatcher.restore(it) }) { BallotWatcher() }
+    val giftWatch: DailyGiftWatcher = restoreOr(STATE_GIFT, { DailyGiftWatcher.restore(it) }) { DailyGiftWatcher() }
+    private var ballotNow: BallotState? = null
+    val contractsWatch: ContractWatcher = restoreOr(STATE_CONTRACTS, { ContractWatcher.restore(it) }) { ContractWatcher() }
+    val dealsWatch: DealWatcher = restoreOr(STATE_DEALS, { DealWatcher.restore(it) }) { DealWatcher() }
+    /** What the user wants on the contract board digest (Settings, Notify, Contracts). */
+    @Volatile var contractFilter: ContractFilter = ContractFilter()
+    val hazards: HazardWatcher = restoreOr(STATE_HAZARDS, { HazardWatcher.restore(it) }) { HazardWatcher() }
+    private var safeModeNow: Map<Long, Long?> = emptyMap()
+    private var missionNamesNow: Map<Long, String> = emptyMap()
+    private var hazardsKnown = false
+    /** Alerts made outside the watcher (a new app version), added by the service; taken into the next step so they are saved and shown. */
+    val external = java.util.concurrent.ConcurrentLinkedQueue<Alert>()
+    /** The user's own rules (set by the service each turn from Settings, My alerts). */
+    @Volatile var myRules: List<MyRule> = emptyList()
+    val myEngine: MyAlertsEngine = restoreOr(STATE_MYALERTS, { MyAlertsEngine.restore(it) }) { MyAlertsEngine() }
+    private var stockHoursNow: Map<String, Double> = emptyMap()
+    private var stockPlacesNow: Map<String, List<String>> = emptyMap()
+    /** What we hold: "place|good" to quantity, from the last industry read (used to say whether a deal can be covered). */
+    private var stockQtyNow: Map<String, Double> = emptyMap()
+    private var supplyHoursNow: Map<String, Double> = emptyMap()
+    /** The game day the power rules start, from the last `/industry` read (null until one was made). */
+    private var powerRulesDay: Double? = null
+    /** Crew per place as of the last `/company` read (null until one was made; the sites alerts then say "crew not checked"). */
+    private var crew: Map<String, Pair<Double, Double>>? = null
+
+    /**
+     * Industry. For now: storage filling up, from `/industry` (about 60 KiB a read, never answers 304, so the interval
+     * matters). Stock running out and stopped or slowed sites come later, from `/industry/flows`.
+     */
+    private fun doIndustry() {
+        if (!ensureClock(Check.INDUSTRY)) return
+        ensurePlaces(Check.INDUSTRY)
+        ensureGoods(Check.INDUSTRY)
+        val c = clock ?: return
+        val known = goods
+        if (known == null) { // without the goods' weights the keep-limit correction cannot be made: stay quiet, try again later
+            scheduler.done(Check.INDUSTRY, time.nowMs())
+            return
+        }
+        val result = read("/industry", Check.INDUSTRY) ?: return
+        val rooms = try {
+            IndustryModel.storage(bodyOf(result), known, c.gameDayAt(wallMs()))
+        } catch (e: JSONException) {
+            return badData(Check.INDUSTRY)
+        }
+        alerts += storage.update(rooms, placeNames, clock, wallMs(), known.mapValues { it.value.name })
+        runCatching { IndustryParse.stock(bodyOf(result)) }.getOrNull()?.let { lines ->
+            stockHoursNow = MyValuesParse.stockHours(lines, clock)
+            stockPlacesNow = lines.groupBy({ it.goodId }, { it.placeId }).mapValues { it.value.distinct() }
+            stockQtyNow = lines.associate { "${it.placeId}|${it.goodId}" to it.qty }
+        }
+        runCatching { PowerState.parse(bodyOf(result)) }.getOrNull()?.let { ps ->
+            ps.rulesDay?.let { powerRulesDay = it }
+            alerts += powerWatch.update(ps, placeNames, clock, wallMs())
+        }
+        runCatching { TripParse.elevatorTrips(bodyOf(result), known.mapValues { it.value.name }) { id -> placeNames[id] ?: GameText.tidy(id) } }.getOrNull()?.let { trips ->
+            alerts += elevatorCargo.update(trips, clock, wallMs())
+        }
+        scheduler.done(Check.INDUSTRY, time.nowMs())
+        scheduler.clearTimer(Check.INDUSTRY)
+        elevatorCargo.nextDueMs(clock, wallMs())?.let { scheduler.setTimer(Check.INDUSTRY, time.nowMs() + (it - wallMs())) }
+
+        // Stock running out: needs `/industry/flows` to tell real use (production, upkeep) from other falls. That read
+        // (about 24 KiB, answers 304 when nothing changed) is optional: if it fails, only this check is skipped this turn.
+        if (time.nowMs() < flowsBlockedUntil) return
+        val flowsResult = read("/industry/flows", Check.INDUSTRY, optional = true)
+        if (flowsResult == null) { // failed: ask again later, not every turn, and storage is not held up
+            flowsBlockedUntil = time.nowMs() + SETUP_RETRY_MS
+            return
+        }
+        val flows = runCatching { FlowsParse.stock(bodyOf(flowsResult)) }.getOrNull() ?: return
+        val stock = runCatching { IndustryParse.stock(bodyOf(result)) }.getOrNull() ?: return
+        alerts += stockRun.update(stock, flows, known, placeNames, clock, wallMs())
+
+        // Production sites held up (stopped or slowed), with the evidence: crew, stock, keep limits.
+        val sites = runCatching { SitesParse.sites(bodyOf(flowsResult)) }.getOrNull() ?: return
+        val keeps = runCatching { IndustryParse.keepLimits(bodyOf(result)) }.getOrNull() ?: emptyMap()
+        val qty = stock.associate { "${it.placeId}|${it.goodId}" to it.qty }
+        alerts += siteRun.update(sites, keeps, qty, crew, known.mapValues { it.value.name }, placeNames, clock, wallMs())
+    }
+
+    private var goods: Map<String, GoodInfo>? = null
+    private var flowsBlockedUntil = Long.MIN_VALUE
+    private var goodsAt = Long.MIN_VALUE
+
+    /** `/reference/goods` (about 1.5 KiB, answers 304): each good's weight and kind, refreshed daily. */
+    private fun ensureGoods(owner: Check) {
+        if (goods != null && !stale(goodsAt, NAMES_REFRESH_MS)) return
+        if (!stale(goodsAt, RETRY_CONTEXT_MS) && goods == null) return
+        goodsAt = time.nowMs() - NAMES_REFRESH_MS + RETRY_CONTEXT_MS
+        val r = read("/reference/goods", owner) ?: return
+        runCatching { IndustryParse.goods(bodyOf(r)) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let {
+            goods = it
+            goodsAt = time.nowMs()
+        }
+    }
+
+    private fun <T> restoreOr(name: String, restore: (String) -> T, fresh: () -> T): T =
+        runCatching { store?.loadState(name)?.let(restore) }.getOrNull() ?: fresh()
+
+    private var myId: Long? = null
+    private var myIdAt = Long.MIN_VALUE
+    private var allyIds: Set<Long> = emptySet()
+    private var marked = false
+    private var allianceAt = Long.MIN_VALUE
+    private var unitRoles: Map<String, String>? = null
+    private var unitNames: Map<String, String> = emptyMap()
+    private var militaryAt = Long.MIN_VALUE
+    private var placeNames: Map<String, String> = emptyMap()
+    private var placeBodies: Map<String, String>? = null
+    private var placesAt = Long.MIN_VALUE
+    private var ourPlaces: Set<String>? = null
+    private var ourPlacesAt = Long.MIN_VALUE
+    private var navyId: Long? = null
+    private var navyLearned = false
+    private var navyTriedAt = Long.MIN_VALUE
+    private val companyNames = HashMap<Long, String>()
+
+    private fun doChat() {
+        val path = ChatSwitches.path(chatGlobal, chatAlliance)
+        if (path == null) {
+            scheduler.done(Check.CHAT, time.nowMs())
+            return
+        }
+        if (!ensureClock(Check.CHAT) || !ensureMe(Check.CHAT)) return
+        val result = read(path, Check.CHAT) ?: return
+        val messages = try {
+            ChatParse.parse(bodyOf(result))
+        } catch (e: JSONException) {
+            return badData(Check.CHAT)
+        }
+        messages.forEach { companyNames.putIfAbsent(it.companyId, it.companyName) }
+        val muted = ignore
+        alerts += chat.update(messages, myId, chatGlobal, chatAlliance, clock) { muted.chatMuted(it.companyId, it.companyName) }
+        // logos of the companies that talk: one read of /companies (about 30 KiB, 304 when unchanged) when someone new appears, at most every 6 hours
+        val known = logoNames()
+        if (messages.any { it.companyName !in known } && stale(logosTriedAt, 6 * 3_600_000L)) {
+            logosTriedAt = time.nowMs()
+            read("/companies", Check.CHAT, optional = true)?.let { r -> runCatching { GameLogo.allFrom(bodyOf(r)) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let(onLogos) }
+        }
+        scheduler.done(Check.CHAT, time.nowMs())
+    }
+
+    val craft: CraftWatcher = restoreOr(STATE_CRAFT, { CraftWatcher.restore(it) }) { CraftWatcher() }
+
+    /**
+     * Our craft. The read itself runs on the slow safety interval; arrivals come from a due-time timer: after every read the
+     * scheduler is told to read again just after the next arrival (plus a few seconds), in every preset.
+     */
+    private fun doCraft() {
+        if (!ensureClock(Check.CRAFT) || !ensureMe(Check.CRAFT)) return
+        val result = read("/craft", Check.CRAFT) ?: return
+        val data = try {
+            CraftParse.parse(bodyOf(result))
+        } catch (e: JSONException) {
+            return badData(Check.CRAFT)
+        }
+        lastCraft = data.missions
+        safeModeNow = data.safeMode
+        missionNamesNow = data.missions.associate { it.id to it.name }
+        alerts += craft.update(data, myId, clock, wallMs())
+        scheduler.done(Check.CRAFT, time.nowMs())
+        scheduler.clearTimer(Check.CRAFT)
+        craft.nextDueMs(wallMs(), clock)?.let { scheduler.setTimer(Check.CRAFT, time.nowMs() + (it - wallMs())) }
+    }
+
+    private fun doFleetMap() {
+        if (!ensureClock(Check.FLEETS_MAP)) return
+        val ctx = combatContext(Check.FLEETS_MAP) ?: return
+        val result = read("/fleets/map", Check.FLEETS_MAP) ?: return
+        val data = try {
+            CombatParse.fleetMap(bodyOf(result))
+        } catch (e: JSONException) {
+            return badData(Check.FLEETS_MAP)
+        }
+        alerts += combat.update(data, ctx, clock, wallMs())
+        scheduler.done(Check.FLEETS_MAP, time.nowMs())
+    }
+
+    private fun doFleets() {
+        if (!ensureClock(Check.FLEETS)) return
+        val ctx = combatContext(Check.FLEETS) // may be null (for example the unit roles could not be read); yards do not need it
+        val result = read("/fleets", Check.FLEETS) ?: return
+        val body = bodyOf(result)
+        val parsed = try {
+            CombatParse.ownFleets(body)
+        } catch (e: JSONException) {
+            return badData(Check.FLEETS)
+        }
+        navyId = parsed.second
+        navyLearned = true
+        runCatching { CombatParse.navy(body) }.getOrNull()?.let { companyNames[it.first] = it.second }
+        if (ctx != null) alerts += ownFleets.update(parsed.first, ctx, clock, wallMs())
+
+        // refits and new ship builds at our yards (same read, no extra cost)
+        runCatching { YardParse.parse(body) }.getOrNull()?.let { items ->
+            yardKnown = true
+            alerts += yard.update(items, unitNames, placeNames, clock, wallMs())
+        }
+        // our fleets in flight (same read, no extra cost)
+        if (ensureMe(Check.FLEETS)) {
+            runCatching { TripParse.fleetMoves(body, myId, unitNames) { id -> placeNames[id] ?: GameText.tidy(id) } }.getOrNull()?.let { trips ->
+                alerts += fleetFlights.update(trips, clock, wallMs())
+            }
+        }
+        scheduler.done(Check.FLEETS, time.nowMs())
+        // a due-time read just after the next ready time, so the ordinary read can stay slow (the craft-arrival pattern)
+        scheduler.clearTimer(Check.FLEETS)
+        listOfNotNull(yard.nextDueMs(wallMs(), clock), fleetFlights.nextDueMs(clock, wallMs())).minOrNull()?.let { scheduler.setTimer(Check.FLEETS, time.nowMs() + (it - wallMs())) }
+    }
+
+    /** Gathers what the combat alerts need (each piece is read only when stale). Null if something essential is missing. */
+    private fun combatContext(owner: Check): CombatContext? {
+        if (!ensureMe(owner)) return null
+        ensureAlliance(owner)
+        ensureNavy(owner)
+        ensureMilitary(owner)
+        ensurePlaces(owner)
+        ensureOurPlaces(owner)
+        val me = myId ?: return null
+        val roles = unitRoles ?: return null
+        val places = ourPlaces ?: return null
+        val friends = HashSet<Long>().apply {
+            add(me)
+            addAll(allyIds)
+            navyId?.let { add(it) }
+        }
+        return CombatContext(
+            me, friends, places, roles.filterValues { it == "combat" || it == "capital" }.keys, unitNames, placeNames,
+            placeBodies ?: emptyMap(), HashMap(companyNames), marked, ignore,
+        )
+    }
+
+    private fun stale(at: Long, maxAge: Long) = at == Long.MIN_VALUE || time.nowMs() - at >= maxAge
+
+    private fun ensureMe(owner: Check): Boolean {
+        if (myId != null && !stale(myIdAt, ONE_HOUR_MS)) return true
+        val r = read("/me", owner) ?: return myId != null
+        val id = runCatching { CombatParse.myId(bodyOf(r)) }.getOrNull()
+        if (id != null) {
+            myId = id
+            myIdAt = time.nowMs()
+        }
+        return myId != null
+    }
+
+    /**
+     * Our alliance's navy fights on our side, so its fleets must never raise an alarm. Its id comes from `/fleets`, which the
+     * fleet-map check would otherwise only learn after its own first look. Read once; a failure is retried in 10 minutes.
+     */
+    private fun ensureNavy(owner: Check) {
+        if (navyLearned || !stale(navyTriedAt, RETRY_CONTEXT_MS)) return
+        navyTriedAt = time.nowMs()
+        val r = read("/fleets", owner) ?: return
+        runCatching { CombatParse.navy(bodyOf(r)) }.onSuccess {
+            navyId = it?.first
+            it?.let { n -> companyNames[n.first] = n.second }
+            navyLearned = true
+        }
+    }
+
+    private fun ensureAlliance(owner: Check) {
+        if (!stale(allianceAt, HALF_HOUR_MS)) return
+        allianceAt = time.nowMs() - HALF_HOUR_MS + RETRY_CONTEXT_MS // on failure, try again soon
+        val r = read("/alliance", owner) ?: return
+        runCatching { CombatParse.alliance(bodyOf(r)) }.getOrNull()?.let {
+            allyIds = it.memberIds
+            marked = it.hostileMarked
+            companyNames.putAll(it.names)
+            allianceAt = time.nowMs()
+        }
+    }
+
+    private fun ensureMilitary(owner: Check) {
+        if (unitRoles != null && !stale(militaryAt, NAMES_REFRESH_MS)) return
+        if (!stale(militaryAt, RETRY_CONTEXT_MS) && unitRoles == null) return
+        militaryAt = time.nowMs() - NAMES_REFRESH_MS + RETRY_CONTEXT_MS
+        val r = read("/reference/military", owner) ?: return
+        runCatching { CombatParse.military(bodyOf(r)) }.getOrNull()?.let {
+            unitRoles = it.first
+            unitNames = it.second
+            militaryAt = time.nowMs()
+        }
+    }
+
+    private fun ensurePlaces(owner: Check) {
+        if (placeBodies != null && !stale(placesAt, NAMES_REFRESH_MS)) return
+        if (!stale(placesAt, RETRY_CONTEXT_MS) && placeBodies == null) return
+        placesAt = time.nowMs() - NAMES_REFRESH_MS + RETRY_CONTEXT_MS
+        val r = read("/reference/places", owner) ?: return
+        runCatching { CombatParse.places(bodyOf(r)) }.getOrNull()?.let {
+            placeNames = it.first
+            placeBodies = it.second
+            alerts += newPlaces.update(it.first, wallMs())
+            placesAt = time.nowMs()
+        }
+    }
+
+    /** Our places come from `/company`; reuse the read made this step, or read it when the copy is over half an hour old. */
+    private fun ensureOurPlaces(owner: Check) {
+        if (queueStep == stepNo || (ourPlaces != null && !stale(ourPlacesAt, HALF_HOUR_MS))) return
+        if (ourPlaces == null && !stale(ourPlacesAt, RETRY_CONTEXT_MS)) return
+        ourPlacesAt = time.nowMs() - HALF_HOUR_MS + RETRY_CONTEXT_MS
+        refreshQueue(owner)
+    }
+
+    // ---- shared reads ----
+
+    private fun refreshQueue(owner: Check): Boolean {
+        if (queueStep == stepNo) return true // already downloaded in this step: share it, never twice
+        val result = read("/company", owner) ?: return false
+        return try {
+            val body = bodyOf(result)
+            queue = Parsers.researchQueue(body)
+            ourPlaces = runCatching { CombatParse.ourPlaces(body) }.getOrNull() ?: ourPlaces
+            ourPlacesAt = time.nowMs()
+            companyDates = runCatching { CompanyDates.parse(body) }.getOrNull()
+            crew = runCatching { CrewParse.byPlace(body) }.getOrNull() ?: crew
+            supplyHoursNow = runCatching { MyValuesParse.supplies(body, clock) }.getOrNull() ?: supplyHoursNow
+            companyDates?.let { alerts += construction.update(it.workBills, clock, wallMs()) } // any fresh read of the company counts
+            alerts += companyWatch.update(body, placeNames, clock, wallMs())
+            queueStep = stepNo
+            true
+        } catch (e: JSONException) {
+            badData(owner)
+            false
+        }
+    }
+
+    private fun ensureClock(owner: Check, force: Boolean = false): Boolean {
+        val now = time.nowMs()
+        // a forced refresh (the calendar check) still reuses a clock read less than a minute ago
+        val maxAge = if (force) 60_000L else CLOCK_REFRESH_MS
+        if (clock != null && now - clockAt < maxAge) return true
+        val result = read("/clock", owner) ?: return clock != null
+        return try {
+            clock = Parsers.clock(bodyOf(result))
+            clockAt = now
+            true
+        } catch (e: JSONException) {
+            badData(owner)
+            clock != null
+        }
+    }
+
+    private fun ensureNames(owner: Check) {
+        val now = time.nowMs()
+        if (names != null && now - namesAt < NAMES_REFRESH_MS) return
+        // Names are a nicety: on any failure fall back to tidy ids and try again in 10 minutes.
+        namesAt = now - NAMES_REFRESH_MS + RETRY_NAMES_MS
+        val result = read("/reference/techs", owner) ?: return
+        try {
+            names = Parsers.techNames(bodyOf(result))
+            namesAt = now
+        } catch (e: JSONException) {
+            // keep the fallback
+        }
+    }
+
+    /** One read through the shared fetch layer. Returns the result when it carries a body, null otherwise (and holds the check back). */
+    /** [optional]: a failure of this read (not found, server error, no network) must not delay the owner's own check. */
+    private fun read(path: String, owner: Check, optional: Boolean = false): ApiResult? {
+        val result = api.get(path)
+        if (result !is ApiResult.Paused) reads++
+        when (outage.record(result)) {
+            OutageTracker.Event.WENT_DOWN -> alerts += outageAlert(
+                "server_unreachable", "Server unreachable", "The game server isn't answering. Alerts may be late until it is back.",
+            )
+            OutageTracker.Event.RECOVERED -> alerts += outageAlert(
+                "server_recovered", "Server reachable again", "The game server is answering again.",
+            )
+            OutageTracker.Event.NONE -> Unit
+        }
+        val now = time.nowMs()
+        return when (result) {
+            is ApiResult.Ok, is ApiResult.NotModified -> {
+                lockoutAnnounced = false
+                missingSections.remove(path) // the key can read it now: a later loss is announced again
+                result
+            }
+            is ApiResult.Paused -> {
+                stopped = when (result.reason) {
+                    PauseReason.NO_KEY -> "no key saved: add one in Settings, Setup"
+                    PauseReason.KEY_REJECTED -> "key rejected: make a new key in the game and save it in Settings, Setup"
+                    PauseReason.KEY_LOCKOUT -> "key locked out (too many bad keys): check the key"
+                    PauseReason.SERVER_RATE_LIMIT -> "rate limited by the server"
+                    PauseReason.OWN_RATE_LIMIT -> "paused: own rate limit"
+                }
+                // "Until the key changes" (no key, rejected key) is looked at again each minute: no request is sent while the
+                // key is the same one, and a new key is picked up without stopping and starting the watcher.
+                scheduler.postpone(owner, if (result.untilMs == Long.MAX_VALUE) now + KEY_RECHECK_MS else result.untilMs)
+                null
+            }
+            is ApiResult.RateLimited -> {
+                stopped = "rate limited by the server"
+                scheduler.postpone(owner, result.untilMs)
+                null
+            }
+            is ApiResult.KeyLockout -> {
+                stopped = "key locked out (too many bad keys): check the key"
+                scheduler.postpone(owner, result.untilMs)
+                if (!lockoutAnnounced) {
+                    lockoutAnnounced = true
+                    val wall = wallMs()
+                    alerts += Alert(
+                        "key_lockout", Priority.URGENT, "The game paused your key",
+                        "The game says too many bad keys were tried and has paused this key for a few minutes. Tests on 2026-11-20 showed the pause only ever hits wrong or revoked keys (a good key kept working during it), so this key is almost certainly refused. The app waits as told and tries once more. Check it with Check my key in Settings, Setup, or make a new key in the game.",
+                        clock?.gameDayAt(wall) ?: Double.NaN, wall, "key_lockout:$wall", "fetch", "Server",
+                    )
+                }
+                null
+            }
+            is ApiResult.KeyRejected -> {
+                stopped = "key rejected: make a new key in the game and save it in Settings, Setup"
+                scheduler.postpone(owner, now + KEY_RECHECK_MS)
+                val wall = wallMs()
+                alerts += Alert(
+                    "key_rejected", Priority.URGENT, "The game rejected your key",
+                    "Watching is paused. The key may be revoked, changed or unused for 90 days. Make a new key in the game (Settings, Account, API keys) and save it in Sol Watch under Settings, Setup.",
+                    clock?.gameDayAt(wall) ?: Double.NaN, wall, "key_rejected:$wall", "fetch", "Server",
+                )
+                null
+            }
+            is ApiResult.SectionMissing -> {
+                noteMissingSection(path, result.message)
+                if (!optional) scheduler.postpone(owner, now + SETUP_RETRY_MS) // won't fix itself fast: don't hammer
+                null
+            }
+            is ApiResult.BadRequest, is ApiResult.NotFound -> {
+                if (!optional) scheduler.postpone(owner, now + SETUP_RETRY_MS) // won't fix itself fast: don't hammer
+                null
+            }
+            is ApiResult.NetworkError, is ApiResult.ServerError -> {
+                if (!optional) scheduler.postpone(owner, now + FAILURE_RETRY_MS)
+                null
+            }
+        }
+    }
+
+    private fun bodyOf(r: ApiResult): String = when (r) {
+        is ApiResult.Ok -> r.body
+        is ApiResult.NotModified -> r.body
+        else -> ""
+    }
+
+    private fun badData(owner: Check) {
+        scheduler.postpone(owner, time.nowMs() + SETUP_RETRY_MS)
+    }
+
+    // ---- My alerts ----
+
+    private fun myValues(): MyValues {
+        val g = if (clock != null) glance() else null
+        val job = snapshot?.job
+        val c = clock
+        val minutes = if (job != null && c != null) (job.completeDay - c.gameDayAt(wallMs())) / c.timeScale * 24.0 * 60.0 else null
+        return MyValues(
+            money = g?.moneyMillions, income = g?.incomePerDayMillions,
+            stockHours = stockHoursNow, supplyHours = supplyHoursNow,
+            researchMinutes = minutes?.coerceAtLeast(0.0), researchName = job?.let { (names ?: TechNames()).name(it.techId) },
+        )
+    }
+
+    private fun myNames() = MyNames(placeNames, goods?.mapValues { it.value.name } ?: emptyMap())
+
+    private fun evaluateMyAlerts(): List<Alert> {
+        val c = clock ?: return emptyList()
+        val rules = myRules
+        if (rules.isEmpty()) return myEngine.update(rules, MyValues(), myNames(), 0.0, wallMs()) // keeps the state tidy
+        return myEngine.update(rules, myValues(), myNames(), c.gameDayAt(wallMs()), wallMs())
+    }
+
+    /** The live line under each rule on the My alerts page ("Now $92.80B"), by rule id. */
+    fun myAlertStatus(): Map<String, String> {
+        val v = myValues()
+        val n = myNames()
+        return myRules.associate { it.id to myEngine.status(it, v, n) }
+    }
+
+    /** What the pickers on the My alerts page offer. */
+    fun myChoices() = MyChoices(
+        places = placeNames, goods = goods?.mapValues { it.value.name } ?: emptyMap(),
+        stockPlaces = stockPlacesNow, crewPlaces = supplyHoursNow.keys.toList(),
+    )
+
+    /** Paths the game refused with a 403 ("This key can't read X"), announced once each until they read fine again. */
+    private var lockoutAnnounced = false
+    private val missingSections: LinkedHashMap<String, String> = restoreOr(STATE_SECTIONS, { json ->
+        LinkedHashMap<String, String>().also { m ->
+            val o = JSONObject(json)
+            for (k in o.keys()) m[k] = o.getString(k)
+        }
+    }) { LinkedHashMap() }
+
+    private fun noteMissingSection(path: String, message: String) {
+        if (missingSections.containsKey(path)) return
+        val section = Regex("can[\u2019']?t read ([^.]+)[.]", RegexOption.IGNORE_CASE).find(message)?.groupValues?.get(1)?.trim() ?: path
+        missingSections[path] = section
+        val wall = wallMs()
+        alerts += Alert(
+            "key_section_missing", Priority.NORMAL, "Your key cannot read $section",
+            "The game refused $path: \"$message\" Alerts that need it will not come until the key's sections are changed in the game (Settings, Account, API keys). Use Check my key in Settings, Setup to see all missing sections.",
+            clock?.gameDayAt(wall) ?: Double.NaN, wall, "section:$path:$wall", "fetch", "Server",
+        )
+    }
+
+    private fun outageAlert(kind: String, title: String, text: String): Alert {
+        val wall = wallMs()
+        return Alert(kind, Priority.NORMAL, title, text, clock?.gameDayAt(wall) ?: Double.NaN, wall, "$kind:$wall", "fetch", "Server")
+    }
+
+    companion object {
+        private const val KEY_RECHECK_MS = 60_000L
+        const val STATE_RESEARCH = "research"
+        const val STATE_META = "meta"
+        const val STATE_COUNTDOWN = "countdown"
+        const val STATE_CHAT = "chat"
+        const val STATE_CRAFT = "craft"
+        const val STATE_COMBAT = "combat"
+        const val STATE_OWN = "ownfleets"
+        const val STATE_YARD = "yard"
+        const val STATE_STORAGE = "storage"
+        const val STATE_STOCK = "stockrun"
+        const val STATE_SITES = "sites"
+        const val STATE_CONSTRUCTION = "construction"
+        const val STATE_COMPANY = "company_watch"
+        const val STATE_SECTIONS = "missing_sections"
+        const val STATE_POWER = "power_watch"
+        const val STATE_HAZARDS = "hazard_watch"
+        const val STATE_CONTRACTS = "contract_watch"
+        const val STATE_BALLOT = "ballot_watch"
+        const val STATE_GAMEVERSION = "game_version"
+        const val STATE_NEWPLACES = "new_places"
+        const val STATE_GIFT = "gift_watch"
+        const val STATE_FLIGHTS = "fleet_flights"
+        const val STATE_ELEVATOR = "elevator_cargo"
+        const val STATE_DEALS = "deal_watch"
+        const val STATE_MYALERTS = "my_alerts_state"
+        const val META_EVERY_MS = 30_000L
+        val HANDLED = setOf(Check.ME, Check.RESEARCH, Check.COMPANY, Check.CALENDAR, Check.CHAT, Check.FLEETS_MAP, Check.FLEETS, Check.CRAFT, Check.INDUSTRY, Check.DEFENSE, Check.CONTRACTS, Check.FACTIONS, Check.ACCOUNT, Check.RULES)
+        const val ONE_HOUR_MS = 3_600_000L
+        const val HALF_HOUR_MS = 1_800_000L
+        const val RETRY_CONTEXT_MS = 600_000L
+        const val CLOCK_REFRESH_MS = 3_600_000L
+        const val NAMES_REFRESH_MS = 86_400_000L
+        const val RETRY_NAMES_MS = 600_000L
+        const val FAILURE_RETRY_MS = 30_000L
+        const val SETUP_RETRY_MS = 600_000L
+    }
+}

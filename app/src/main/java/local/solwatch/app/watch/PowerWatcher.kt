@@ -1,0 +1,199 @@
+package local.solwatch.app.watch
+
+import org.json.JSONObject
+
+/** One plant row from `/industry` `power.plants[]`. */
+data class PowerPlant(val id: Long, val placeId: String, val kind: String, val level: Int, val buildingLevel: Int?)
+
+/** One place's power state from `power.places[]`. */
+data class PowerPlace(val placeId: String, val share: Double, val lifeShare: Double)
+
+/** The power part of an `/industry` reply. */
+data class PowerState(
+    val plants: List<PowerPlant>, val places: List<PowerPlace>, val rulesDay: Double?, val fuel: Map<String, Double>,
+    /** "place|good" to the stock's own change a game day (negative = other sites use it), for the same keys as [fuel]. */
+    val fuelRate: Map<String, Double> = emptyMap(),
+) {
+    companion object {
+        /** Stock goods that plants burn (the notes call them `nuclear_fuel` and `he3`; `helium_3` kept as a guess). */
+        val FISSION_FUEL = setOf("nuclear_fuel")
+        val FUSION_FUEL = setOf("he3", "helium_3")
+
+        /** Null when the reply has no `power` section. `fuel` is "place|good" to stock quantity for the two fuels. */
+        fun parse(body: String): PowerState? {
+            val root = JSONObject(body)
+            val p = root.optJSONObject("power") ?: return null
+            val plants = ArrayList<PowerPlant>()
+            p.optJSONArray("plants")?.let { a ->
+                for (i in 0 until a.length()) {
+                    val m = a.optJSONObject(i) ?: continue
+                    val place = m.optString("placeId", ""); val kind = m.optString("kind", "")
+                    if (place.isEmpty() || kind.isEmpty() || !m.has("id")) continue
+                    plants += PowerPlant(
+                        m.optLong("id"), place, kind, m.optInt("level", 0),
+                        if (m.isNull("buildingLevel")) null else (m.opt("buildingLevel") as? Number)?.toInt(),
+                    )
+                }
+            }
+            val places = ArrayList<PowerPlace>()
+            p.optJSONArray("places")?.let { a ->
+                for (i in 0 until a.length()) {
+                    val m = a.optJSONObject(i) ?: continue
+                    val place = m.optString("placeId", "")
+                    if (place.isEmpty()) continue
+                    places += PowerPlace(place, m.optDouble("share", 1.0), m.optDouble("lifeShare", 1.0))
+                }
+            }
+            val rules = if (p.has("rulesDay") && !p.isNull("rulesDay")) (p.opt("rulesDay") as? Number)?.toDouble() else null
+            val fuel = HashMap<String, Double>()
+            val rate = HashMap<String, Double>()
+            for (s in IndustryParse.stock(body)) if (s.goodId in FISSION_FUEL || s.goodId in FUSION_FUEL) {
+                fuel["${s.placeId}|${s.goodId}"] = s.qty
+                rate["${s.placeId}|${s.goodId}"] = s.rate
+            }
+            return PowerState(plants, places, rules, fuel, rate)
+        }
+    }
+}
+
+/**
+ * Power alerts from the `/industry` read the app already makes (no extra download). Pure logic. Kinds:
+ *  - `power_short`: a place's `share` (assumed: the fraction of the power it needs that it gets) fell below 1, and again
+ *    at each worse step (90, 75, 50, 25%);
+ *  - `power_life_short`: its `lifeShare` fell below 1 (crew at risk);
+ *  - `power_fuel` / `power_fuel_soon`: fission fuel (0.01 t a level a game day) or fusion fuel (0.05 t) at a place
+ *    runs out, at 72, 48, 24, 12, 4, 1 real hours at full burn plus any other use of the stock (the first two Gentle, the
+ *    rest Loud). Fusion fuel is skipped where other sites already use the stock: the Industry stock alerts cover it;
+ *  (A finished plant level is NOT announced here: the construction list already gives "Construction finished" for it, seen live
+ *  on 2026-11-19 and 20 for dozens of fission plant levels; a second alert would only double up.)
+ * Rules: the first look records and says nothing; nothing fires twice; a recovery or a refill starts the warnings again;
+ * saved state survives a restart. UNVERIFIED against a real shortage: the meaning of `share`/`lifeShare` and the burn
+ * rates are from the advisor project's notes (the game's rules start around game day 12411).
+ */
+class PowerWatcher(private val marksHours: List<Int> = CountdownWatcher.DEFAULT_MARKS) {
+    private var seeded = false
+    private val shortStep = LinkedHashMap<String, Int>()
+    private val lifeShort = LinkedHashMap<String, Boolean>()
+    private val fuelMark = LinkedHashMap<String, Int>()
+
+    fun update(s: PowerState, placeNames: Map<String, String>, clock: GameClock?, nowMs: Long): List<Alert> {
+        if (clock == null) return emptyList()
+        val first = !seeded
+        val gameDay = clock.gameDayAt(nowMs)
+        val out = ArrayList<Alert>()
+        fun name(id: String) = placeNames[id] ?: id.replace('_', ' ').replace('/', ' ').trim().replaceFirstChar { it.uppercase() }
+
+        // shortfall and life support
+        val seen = HashSet<String>()
+        for (pl in s.places) {
+            seen += pl.placeId
+            val step = STEPS.indexOfLast { pl.share < it - EPS }
+            val before = shortStep[pl.placeId]
+            shortStep[pl.placeId] = step
+            if (!first && before != null && step > before) {
+                val pct = Math.round(pl.share * 100).toInt()
+                out += Alert(
+                    "power_short", Priority.NORMAL, "Power short at ${name(pl.placeId)}",
+                    "${name(pl.placeId)} gets only $pct% of the power it needs. Production there may slow.",
+                    gameDay, nowMs, "pshort:${pl.placeId}:$step", "/industry", "Power",
+                )
+            }
+            val lifeNow = pl.lifeShare < 1.0 - EPS
+            val lifeBefore = lifeShort[pl.placeId]
+            lifeShort[pl.placeId] = lifeNow
+            if (!first && lifeBefore == false && lifeNow) {
+                val pct = Math.round(pl.lifeShare * 100).toInt()
+                out += Alert(
+                    "power_life_short", Priority.URGENT, "Life support short at ${name(pl.placeId)}",
+                    "Life support at ${name(pl.placeId)} gets only $pct% of its power. The crew there is at risk.",
+                    gameDay, nowMs, "plife:${pl.placeId}:${nowMs / 3_600_000L}", "/industry", "Power",
+                )
+            }
+        }
+        shortStep.keys.retainAll(seen); lifeShort.keys.retainAll(seen)
+
+        // fuel
+        val byPlace = s.plants.filter { it.level > 0 }.groupBy { it.placeId }
+        val fuelSeen = HashSet<String>()
+        for ((place, plants) in byPlace) {
+            for ((kindName, goods, perLevel) in FUELS) {
+                val levels = plants.filter { it.kind == kindName }.sumOf { it.level }
+                if (levels <= 0) continue
+                val good = goods.firstOrNull { s.fuel.containsKey("$place|$it") } ?: goods.first()
+                val qty = s.fuel["$place|$good"] ?: 0.0
+                val key = "$place|$kindName"
+                val rate = s.fuelRate["$place|$good"] ?: 0.0
+                // Fusion fuel (helium-3) is also an input of refineries: when other sites use it, the Industry "stock running out"
+                // alerts already cover that stock (seen live at Jupiter, 2026-11-20), so this one stays out of the way.
+                if (kindName == "fusion" && rate < -EPS) continue
+                fuelSeen += key
+                // plants burn [perLevel] a level a game day; anything else using the stock (a negative rate) adds to the drain
+                val drain = perLevel * levels + maxOf(0.0, -rate)
+                val hours = qty / drain / clock.timeScale * 24.0
+                val crossed = if (hours > marksHours.first()) -1 else marksHours.indexOfLast { hours <= it }
+                val before = fuelMark[key]
+                if (before == null) {
+                    fuelMark[key] = crossed
+                } else if (crossed > before) {
+                    fuelMark[key] = crossed
+                    if (!first && hours > 0.0) {
+                        val mark = marksHours[crossed]
+                        out += Alert(
+                            if (mark <= 24) "power_fuel_soon" else "power_fuel",
+                            if (mark <= 24) Priority.URGENT else Priority.NORMAL,
+                            "${kindName.replaceFirstChar { it.uppercase() }} fuel low at ${name(place)}",
+                            "Fuel for the $kindName plants at ${name(place)} runs out in ${spoken(hours, mark)} at full burn ($mark h warning).",
+                            gameDay, nowMs, "pfuel:$key:$mark", "/industry", "Power",
+                        )
+                    }
+                } else if (crossed < before) {
+                    fuelMark[key] = crossed // refilled
+                }
+            }
+        }
+        fuelMark.keys.retainAll(fuelSeen)
+
+        seeded = true
+        return out
+    }
+
+    fun snapshotJson(): String = JSONObject()
+        .put("seeded", seeded)
+        .put("short", JSONObject().also { j -> shortStep.forEach { (k, v) -> j.put(k, v) } })
+        .put("life", JSONObject().also { j -> lifeShort.forEach { (k, v) -> j.put(k, v) } })
+        .put("fuel", JSONObject().also { j -> fuelMark.forEach { (k, v) -> j.put(k, v) } })
+        .toString()
+
+    private fun spoken(hours: Double, mark: Int): String {
+        val h = if (hours >= mark - 1.0 || hours < 1) mark.toDouble() else hours
+        return when {
+            hours < 1 -> "under an hour"
+            h >= 48 && h % 24 == 0.0 -> "${(h / 24).toLong()} days"
+            h >= 24 && h % 24 == 0.0 -> "1 day"
+            else -> "about ${maxOf(1L, Math.round(h))} hours".replace("about 1 hours", "about 1 hour")
+        }
+    }
+
+    private data class Fuel(val plant: String, val goods: Set<String>, val perLevelPerGameDay: Double)
+
+    companion object {
+        private const val EPS = 0.001
+        /** `share` below each of these is a step: 1 (any shortfall), 0.9, 0.75, 0.5, 0.25. */
+        private val STEPS = listOf(1.0, 0.9, 0.75, 0.5, 0.25)
+        private val FUELS = listOf(
+            Fuel("fission", PowerState.FISSION_FUEL, 0.01),
+            Fuel("fusion", PowerState.FUSION_FUEL, 0.05),
+        )
+
+        /** A damaged saved state starts fresh: the next read is a first look (silent). */
+        fun restore(json: String): PowerWatcher = PowerWatcher().also { w ->
+            runCatching {
+                val o = JSONObject(json)
+                o.getJSONObject("short").let { j -> for (k in j.keys()) w.shortStep[k] = j.getInt(k) }
+                o.getJSONObject("life").let { j -> for (k in j.keys()) w.lifeShort[k] = j.getBoolean(k) }
+                o.getJSONObject("fuel").let { j -> for (k in j.keys()) w.fuelMark[k] = j.getInt(k) }
+                w.seeded = o.optBoolean("seeded")
+            }.onFailure { w.shortStep.clear(); w.lifeShort.clear(); w.fuelMark.clear(); w.seeded = false }
+        }
+    }
+}

@@ -1,0 +1,175 @@
+package local.solwatch.app.ui
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import local.solwatch.app.data.KeyFile
+import local.solwatch.app.service.Graph
+import local.solwatch.app.service.WatchService
+import local.solwatch.app.service.ReportCollector
+import local.solwatch.app.watch.AndroidNotifier
+import local.solwatch.app.watch.NotifyLevel
+import local.solwatch.app.watch.PlannedNotification
+
+/** The game key: paste, save, remove. The key is never shown again after saving. */
+@Composable
+fun KeyCard(keySaved: Boolean, onKeySaved: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val keys = remember { KeyFile(context) }
+    var keyInput by remember { mutableStateOf("") }
+    var keyMessage by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    var checkResult by remember { mutableStateOf<String?>(null) }
+    Section("Game key") {
+        Text(
+            if (keySaved) "A key is saved on this phone, ${if (keys.isEncrypted()) "encrypted with the phone's own Keystore" else "in the app's private storage (not encrypted: this phone's Keystore could not be used)"}. It is never shown again."
+            else "No key yet. Paste the read-only key from the game.",
+        )
+        OutlinedTextField(
+            value = keyInput, onValueChange = { keyInput = it; keyMessage = null },
+            label = { Text("Paste key here") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+        )
+        keyMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                val problem = keys.save(keyInput)
+                if (problem == null) { local.solwatch.app.data.RejectedKeyMemory.persistent(context).forget(); keyInput = ""; onKeySaved(true); keyMessage = null; checkResult = null } else keyMessage = problem
+            }) { Text("Save key") }
+            if (keySaved) OutlinedButton(onClick = { keys.clear(); local.solwatch.app.data.RejectedKeyMemory.persistent(context).forget(); onKeySaved(false); checkResult = null }) { Text("Remove key") }
+        }
+        if (keySaved) {
+            OutlinedButton(enabled = !checking, onClick = {
+                checking = true; checkResult = null
+                val app = context.applicationContext
+                Thread {
+                    val text = runCatching { local.solwatch.app.service.KeyChecker.check(app) }.getOrDefault("The check failed. Try again.")
+                    checkResult = text; checking = false
+                }.start()
+            }) { Text(if (checking) "Checking..." else "Check my key") }
+            Text("One small read of the game's index. It says which parts of the game this key can read.")
+            checkResult?.let { Text(it) }
+        }
+    }
+}
+
+/** Start or stop the watcher, and how it is doing. The Watch tab shows a one-line version of this. */
+@Composable
+fun WatchingCard(keySaved: Boolean) {
+    val context = LocalContext.current
+    val running by Graph.running
+    val status by Graph.status
+    Section("Watching") {
+        Text(if (running) "Running." else "Stopped.")
+        Button(
+            enabled = keySaved,
+            onClick = {
+                if (running) {
+                    Graph.setWatching(context, false)
+                    WatchService.stop(context)
+                } else {
+                    Graph.setWatching(context, true)
+                    WatchService.start(context)
+                }
+            },
+        ) { Text(if (running) "Stop watching" else "Start watching") }
+        if (!keySaved) Text("Add your game key first (the card above).", style = MaterialTheme.typography.bodySmall)
+        val network by Graph.networkState
+        val metered by rememberMetered(context)
+        Text("Using the ${network.activeName(metered)} right now (change them in Settings, Checks).", style = MaterialTheme.typography.bodySmall)
+        status?.let { s ->
+            Text("Last check: ${TimeText.stamp(s.lastStepWallMs, seconds = true)}, ${s.lastReads} reads, ${s.lastAlerts} new alerts, ${s.totalReads} reads since start.")
+            s.stoppedBecause?.let { Text("Held back: $it", color = MaterialTheme.colorScheme.error) }
+            s.storeError?.let { Text("Could not save: $it", color = MaterialTheme.colorScheme.error) }
+            s.loopError?.let { Text("Problem: $it", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}
+
+/** Notification permission and the Android battery setting the watcher needs to keep running with the screen off. */
+@Composable
+fun PermissionsCard() {
+    val context = LocalContext.current
+    val notifier = remember { AndroidNotifier(context) { Graph.toneChoice } }
+    var canPost by remember { mutableStateOf(notifier.canPost()) }
+    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { canPost = notifier.canPost() }
+    Section("Permissions") {
+        Text(if (canPost) "Notifications: allowed." else "Notifications: not allowed yet. Without this you will see no alerts.")
+        if (!canPost && Build.VERSION.SDK_INT >= 33) {
+            Button(onClick = { askPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Allow notifications") }
+        }
+        val power = context.getSystemService(PowerManager::class.java)
+        val unrestricted = power.isIgnoringBatteryOptimizations(context.packageName)
+        Text(if (unrestricted) "Background use: allowed." else "Background use: not allowed. Android may pause the watcher when the phone sleeps.")
+        if (!unrestricted) {
+            OutlinedButton(onClick = {
+                context.startActivity(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")),
+                )
+            }) { Text("Allow background use") }
+        }
+    }
+}
+
+/** Sends one Loud, one Gentle and one Silent notification so each level can be heard and seen. */
+@Composable
+fun TestNotifyCard() {
+    val context = LocalContext.current
+    val notifier = remember { AndroidNotifier(context) { Graph.toneChoice } }
+    Section("Test notifications") {
+        Text("Sends one of each level, four seconds apart, so you can hear the difference.")
+        OutlinedButton(onClick = {
+            val now = System.currentTimeMillis()
+            // Android plays only one sound per burst, so the three are sent four seconds apart.
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            notifier.show(PlannedNotification(9001, NotifyLevel.LOUD, "Test: Loud", "This is a Loud notification. Tone, strong vibration and a pop-up.", listOf("Loud test"), now, false))
+            handler.postDelayed({
+                notifier.show(PlannedNotification(9002, NotifyLevel.GENTLE, "Test: Gentle", "This is a Gentle notification. A soft tone, no vibration.", listOf("Gentle test"), now, false))
+            }, 4_000)
+            handler.postDelayed({
+                notifier.show(PlannedNotification(9003, NotifyLevel.SILENT, "Test: Silent", "This is a Silent notification. Text only, no sound.", listOf("Silent test"), now, false))
+            }, 8_000)
+        }) { Text("Send test notifications") }
+    }
+}
+
+/** A plain-text summary of what the app did, for pasting into a chat. The key is never included. */
+@Composable
+fun ReportCard() {
+    val context = LocalContext.current
+    var copied by remember { mutableStateOf<String?>(null) }
+    Section("Report for Claude") {
+        Text("Copies a plain-text summary of what the app did: reads, settings, recent alerts and any problem. The key is never included.")
+        OutlinedButton(onClick = {
+            val text = ReportCollector.build(context)
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Sol Watch report", text))
+            runCatching { java.io.File(context.filesDir, "last_report.txt").writeText(text) } // also kept in the app's private folder
+            copied = "Copied ${text.length} characters. Paste it into the chat."
+        }) { Text("Copy report") }
+        copied?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}

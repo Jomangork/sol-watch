@@ -1,0 +1,75 @@
+package local.solwatch.app.watch
+
+import org.json.JSONObject
+
+/** The research job running now (from `/research`). */
+data class ResearchJob(val techId: String, val startDay: Double, val completeDay: Double, val pace: String)
+
+/** What `/research` tells us: the techs we know and the job in the lab (null when the lab is idle). */
+data class ResearchSnapshot(val known: Set<String>, val job: ResearchJob?)
+
+/** One entry in the research queue (from `/company` `queues[]` where `list == "research"`). */
+data class QueuedTech(val id: Long, val techId: String, val createdDay: Double, val reason: String?)
+
+/** Names for tech ids (from `/reference/techs`). Falls back to a tidied id so a name is never missing. */
+class TechNames(private val names: Map<String, String> = emptyMap()) {
+    fun name(techId: String): String = names[techId] ?: tidy(techId)
+
+    private fun tidy(id: String): String {
+        val words = id.replace("__", " ").replace('_', ' ').trim()
+        return words.replaceFirstChar { it.uppercase() }
+    }
+}
+
+/**
+ * Reads the game's replies. Defensive on purpose: a missing or null field never throws (the old bridge crashed
+ * on a `tier: null`), and unknown fields are ignored. Malformed JSON still throws [org.json.JSONException],
+ * which the caller treats like a failed read.
+ */
+object Parsers {
+    fun clock(json: String): GameClock {
+        val c = JSONObject(json).getJSONObject("clock")
+        return GameClock(c.getLong("epochRealMs"), c.getDouble("epochGameDay"), c.getDouble("timeScale"))
+    }
+
+    fun research(json: String): ResearchSnapshot {
+        val root = JSONObject(json)
+        val known = HashSet<String>()
+        root.optJSONArray("techs")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i, "").takeIf { it.isNotEmpty() }?.let(known::add)
+        }
+        val job = root.optJSONObject("research")?.let { r ->
+            val id = r.optString("techId", "")
+            if (id.isEmpty()) null
+            else ResearchJob(id, r.optDouble("startDay"), r.optDouble("completeDay"), r.optString("pace", ""))
+        }
+        return ResearchSnapshot(known, job)
+    }
+
+    /** The research queue, in the game's order, from the `/company` reply. */
+    fun researchQueue(companyJson: String): List<QueuedTech> {
+        val queues = JSONObject(companyJson).optJSONArray("queues") ?: return emptyList()
+        val out = ArrayList<QueuedTech>()
+        for (i in 0 until queues.length()) {
+            val q = queues.optJSONObject(i) ?: continue
+            if (q.optString("list") != "research") continue
+            val techId = q.optJSONObject("action")?.optString("techId", "").orEmpty()
+            if (techId.isEmpty()) continue
+            val reason = if (q.isNull("reason")) null else q.optString("reason").ifEmpty { null }
+            out += QueuedTech(q.optLong("id"), techId, q.optDouble("createdDay"), reason)
+        }
+        return out
+    }
+
+    fun techNames(referenceTechsJson: String): TechNames {
+        val arr = JSONObject(referenceTechsJson).optJSONArray("techs") ?: return TechNames()
+        val map = HashMap<String, String>()
+        for (i in 0 until arr.length()) {
+            val t = arr.optJSONObject(i) ?: continue
+            val id = t.optString("id", "")
+            val name = t.optString("name", "")
+            if (id.isNotEmpty() && name.isNotEmpty()) map[id] = name
+        }
+        return TechNames(map)
+    }
+}
