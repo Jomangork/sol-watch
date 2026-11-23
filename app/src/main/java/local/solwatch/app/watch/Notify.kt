@@ -182,11 +182,12 @@ object AlertKinds {
     fun info(id: String): Info? = all.firstOrNull { it.id == id }
 
     val all: List<Info> = listOf(
-        Info("research_finished", "Research finished", "A research project is done.", "Research", null),
+        Info("research_finished", "Research finished", "A research project is done. If the next one started right then, the same alert says so.", "Research", null),
         Info("research_idle", "Research lab idle", "Nothing is researching and nothing started.", "Research", null),
         Info("research_ending_soon", "Research ending soon", "About 5 minutes before the current project completes.", "Research", null),
-        Info("research_stopped", "Research stopped", "A project stopped without finishing.", "Research", null),
-        Info("research_started", "Research started", "A new project began.", "Research", NotifyLevel.NONE),
+        Info("research_stopped", "Research stopped", "A project stopped without finishing and nothing replaced it (sent after a short wait, in case the next one starts).", "Research", null),
+        Info("research_switched", "Research switched", "You replaced the running project with another: one alert says which stopped and which started.", "Research", null),
+        Info("research_started", "Research started", "A new project began on its own (when one finished right before, it is part of the finished alert instead).", "Research", NotifyLevel.NONE),
         Info("calendar_reminder", "Calendar reminder", "A reminder you set yourself on a calendar entry (Calendar, open an entry, Remind me).", "Calendar", null),
         Info("calendar_countdown", "Calendar countdown", "72, 48, 24, 12, 4 and 1 hours before big dated changes, such as the landing rules.", "Calendar", null),
         Info("incoming_fleet", "Incoming fleet", "A rival warship fleet is heading for one of our places. Sent even for what is already under way when the app starts.", "Combat", NotifyLevel.LOUD),
@@ -242,6 +243,7 @@ object AlertKinds {
         Info("new_places", "New places in the game", "Places that were not in the game's list before.", "Server", null),
         Info("ballot_open", "Earth's ballot is open", "Nominations or voting on Earth's ballot opened and you can take part.", "Politics", null),
         Info("ballot_closing", "Voting closes soon", "24 and 4 hours before voting closes, only while you have not voted.", "Politics", null),
+        Info("standing_drop", "Faction standing fell", "Any drop in your standing with a faction (or UEG colony standing) since the last look. The game does not say why; it is listed with the old and new number.", "Politics", null),
         Info("daily_gift", "Daily gift not claimed", "Once a day when the daily login gift is not claimed.", "Company", null),
         Info("daily_gift_last", "Daily gift: last call", "3 hours before the day ends, when the gift is still not claimed (a missed day ends the streak).", "Company", null),
         Info("contract_digest", "New contracts on the board", "One alert per look for new board offers that pass your filter (Settings, Notify, Contracts), best first, with reward, time left and standing.", "Contracts", null),

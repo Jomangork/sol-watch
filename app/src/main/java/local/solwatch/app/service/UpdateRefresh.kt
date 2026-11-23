@@ -31,6 +31,7 @@ object UpdateRefresh {
 
     /** Starts a check on a background thread; false if one is already running. */
     fun runNow(context: Context): Boolean {
+        if (local.solwatch.app.BuildConfig.DEV) return false // the dev build never looks for a public release, not even by hand
         if (!running.compareAndSet(false, true)) return false
         val app = context.applicationContext
         Graph.updateBusy.value = true

@@ -76,6 +76,7 @@ fun SettingsScreen(padding: PaddingValues, startPage: String? = null, onStartPag
         Page.HOME -> SettingsHome(padding) { page = it.name }
         Page.SETUP -> SettingsPage(padding, current.title, up) {
             item { KeyCard(keySaved) { keySaved = it } }
+            if (!keySaved) item { KeyGuideCard() }
             item { PermissionsCard() }
             item { WatchingCard(keySaved) }
             item { PowerCard() }

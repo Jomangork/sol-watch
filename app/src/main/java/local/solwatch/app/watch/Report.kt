@@ -63,7 +63,7 @@ object ReportBuilder {
         fun line(t: String = "") { b.append(t).append('\n') }
         fun title(t: String) { line(); line("== $t ==") }
 
-        line("SOL WATCH REPORT (for Claude)")
+        line("SOL WATCH REPORT")
         line("Generated ${full(i.nowMs)}. App ${i.appVersion}. ${i.device}.")
         line("Network now: ${if (i.metered) "mobile data (metered)" else "Wi-Fi (not metered)"}. API key saved: ${if (i.keyPresent) "yes" else "NO"} (never included here).")
 

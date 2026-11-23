@@ -169,6 +169,7 @@ class Runner(
             saveIfChanged(st, STATE_HAZARDS, hazards.snapshotJson())
             saveIfChanged(st, STATE_CONTRACTS, contractsWatch.snapshotJson())
             saveIfChanged(st, STATE_BALLOT, ballotWatch.snapshotJson())
+            saveIfChanged(st, STATE_STANDING, standingWatch.snapshotJson())
             saveIfChanged(st, STATE_GAMEVERSION, gameVersion.snapshotJson())
             saveIfChanged(st, STATE_NEWPLACES, newPlaces.snapshotJson())
             saveIfChanged(st, STATE_GIFT, giftWatch.snapshotJson())
@@ -280,6 +281,7 @@ class Runner(
             ballotNow = b
             alerts += ballotWatch.update(b, clock, wallMs())
         }
+        runCatching { StandingParse.parse(bodyOf(result)) }.getOrNull()?.let { alerts += standingWatch.update(it, clock, wallMs()) }
         alerts += dealsWatch.update(state, placeNames, goods?.mapValues { it.value.name } ?: emptyMap(), clock, wallMs()) { good, place -> stockQtyNow["$place|$good"] }
         scheduler.done(Check.FACTIONS, time.nowMs())
         scheduler.clearTimer(Check.FACTIONS)
@@ -381,6 +383,7 @@ class Runner(
     val gameVersion: GameVersionWatcher = restoreOr(STATE_GAMEVERSION, { GameVersionWatcher.restore(it) }) { GameVersionWatcher() }
     val newPlaces: NewPlacesWatcher = restoreOr(STATE_NEWPLACES, { NewPlacesWatcher.restore(it) }) { NewPlacesWatcher() }
     val ballotWatch: BallotWatcher = restoreOr(STATE_BALLOT, { BallotWatcher.restore(it) }) { BallotWatcher() }
+    val standingWatch: StandingWatcher = restoreOr(STATE_STANDING, { StandingWatcher.restore(it) }) { StandingWatcher() }
     val giftWatch: DailyGiftWatcher = restoreOr(STATE_GIFT, { DailyGiftWatcher.restore(it) }) { DailyGiftWatcher() }
     private var ballotNow: BallotState? = null
     val contractsWatch: ContractWatcher = restoreOr(STATE_CONTRACTS, { ContractWatcher.restore(it) }) { ContractWatcher() }
@@ -912,6 +915,7 @@ class Runner(
         const val STATE_HAZARDS = "hazard_watch"
         const val STATE_CONTRACTS = "contract_watch"
         const val STATE_BALLOT = "ballot_watch"
+        const val STATE_STANDING = "standing_watch"
         const val STATE_GAMEVERSION = "game_version"
         const val STATE_NEWPLACES = "new_places"
         const val STATE_GIFT = "gift_watch"

@@ -2,6 +2,7 @@ package local.solwatch.app.watch
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,16 +32,45 @@ class ResearchWatcherTest {
     }
 
     @Test
-    fun aFinishAndANewJobGiveFinishedThenStartedAndNoIdleAlert() {
+    fun aFinishAndANewJobGiveOneCombinedAlertAndNoIdleAlert() {
         val w = seededWithAlpha()
         val alerts = w.upd(snap(setOf("a"), job("b", 12_010.0, 12_020.0)), listOf(queued(1, "c")), at(12_010.1))
-        assertEquals(listOf("research_finished", "research_started"), alerts.map { it.kind })
-        assertTrue(alerts[0].text.contains("Alpha"))
-        assertTrue(alerts[1].text.contains("Beta"))
-        assertEquals("Done in about 10 hours.", alerts[1].text.substringAfter("Started Beta. "))
-        assertEquals(at(12_010.0), alerts[1].realMs)
-        assertEquals("research:started:b:12010.000", alerts[1].key)
+        assertEquals(listOf("research_finished"), alerts.map { it.kind })
+        assertEquals("Alpha finished. Started Beta. Done in about 10 hours.", alerts[0].text)
+        assertEquals("research:finished:a", alerts[0].key)
         assertTrue(alerts.all { it.topic == "Research" && it.source == "/research" })
+    }
+
+    @Test
+    fun aStartSeenBeforeTheFinishIsHeldAndGoesOutWithItAsOneAlert() {
+        val w = seededWithAlpha()
+        val first = w.upd(snap(emptySet(), job("b", 12_010.0, 12_020.0)), listOf(queued(1, "c")), at(12_010.05))
+        assertTrue("nothing yet: the finish has not shown", first.isEmpty())
+        val second = w.upd(snap(setOf("a"), job("b", 12_010.0, 12_020.0)), listOf(queued(1, "c")), at(12_010.1))
+        assertEquals(listOf("research_finished"), second.map { it.kind })
+        assertTrue(second[0].text, second[0].text.startsWith("Alpha finished. Started Beta."))
+        assertTrue("and the held start is gone, not sent again", w.tk(at(12_010.1) + 400_000).none { it.kind == "research_started" })
+    }
+
+    @Test
+    fun aStartWithoutAFinishGoesOutOnItsOwnAfterTheGracePeriod() {
+        val w = seededWithAlpha()
+        w.upd(snap(emptySet(), job("b", 12_005.0, 12_020.0)), emptyList(), at(12_005.0))
+        assertNotNull(w.nextDueMs())
+        assertTrue(w.tk(at(12_005.0) + 60_000).none { it.kind == "research_started" })
+        val late = w.tk(at(12_005.0) + 180_001)
+        assertEquals(listOf("research_switched"), late.map { it.kind })
+        assertTrue(late[0].text.startsWith("Stopped Alpha. Started Beta."))
+    }
+
+    @Test
+    fun aHeldStartSurvivesARestart() {
+        val w1 = seededWithAlpha()
+        w1.upd(snap(emptySet(), job("b", 12_010.0, 12_020.0)), listOf(queued(1, "c")), at(12_010.05))
+        val w2 = ResearchWatcher.restore(w1.snapshotJson())
+        val a = w2.upd(snap(setOf("a"), job("b", 12_010.0, 12_020.0)), listOf(queued(1, "c")), at(12_010.1))
+        assertEquals(listOf("research_finished"), a.map { it.kind })
+        assertTrue(a[0].text, a[0].text.contains("Started Beta."))
     }
 
     @Test
@@ -93,10 +123,48 @@ class ResearchWatcherTest {
     @Test
     fun aJobVanishingWithoutAFinishIsReportedAsStopped() {
         val w = seededWithAlpha()
-        val alerts = w.upd(snap(emptySet(), null), emptyList(), at(12_005.0))
+        assertTrue("held a little first", w.upd(snap(emptySet(), null), emptyList(), at(12_005.0)).isEmpty())
+        val alerts = w.tk(at(12_005.0) + 180_001)
         assertEquals(listOf("research_stopped"), alerts.map { it.kind })
         assertTrue(alerts[0].text.contains("Alpha"))
-        assertTrue("staying idle is not repeated", w.upd(snap(emptySet(), null), emptyList(), at(12_006.0)).isEmpty())
+        assertTrue("staying idle is not repeated", w.upd(snap(emptySet(), null), emptyList(), at(12_006.0)).isEmpty() && w.tk(at(12_006.0) + 400_000).isEmpty())
+    }
+
+    @Test
+    fun stoppingOneProjectAndStartingAnotherIsOneSwitchedAlert() {
+        val w = seededWithAlpha()
+        assertTrue(w.upd(snap(emptySet(), null), emptyList(), at(12_005.0)).isEmpty())
+        val a = w.upd(snap(emptySet(), job("b", 12_005.1, 12_020.0)), emptyList(), at(12_005.1))
+        assertEquals(listOf("research_switched"), a.map { it.kind })
+        assertTrue(a[0].text, a[0].text.startsWith("Stopped Alpha. Started Beta."))
+        assertTrue("no stopped alert later", w.tk(at(12_005.1) + 400_000).none { it.kind == "research_stopped" })
+    }
+
+    @Test
+    fun replacingTheRunningProjectInOneStepIsOneSwitchedAlertAfterAShortWait() {
+        val w = seededWithAlpha()
+        assertTrue(w.upd(snap(emptySet(), job("b", 12_005.0, 12_020.0)), emptyList(), at(12_005.0)).isEmpty())
+        val a = w.tk(at(12_005.0) + 180_001)
+        assertEquals(listOf("research_switched"), a.map { it.kind })
+        assertTrue(a[0].text, a[0].text.startsWith("Stopped Alpha. Started Beta."))
+    }
+
+    @Test
+    fun aFinishListedLateAfterTheJobVanishedIsNotReportedAsStopped() {
+        val w = seededWithAlpha()
+        assertTrue(w.upd(snap(emptySet(), null), listOf(queued(1, "c")), at(12_010.0)).isEmpty())
+        val a = w.upd(snap(setOf("a"), null), listOf(queued(1, "c")), at(12_010.02))
+        assertTrue(a.none { it.kind == "research_stopped" })
+        assertTrue(w.tk(at(12_010.02) + 400_000).none { it.kind == "research_stopped" })
+    }
+
+    @Test
+    fun theHeldStopSurvivesARestart() {
+        val w1 = seededWithAlpha()
+        w1.upd(snap(emptySet(), null), emptyList(), at(12_005.0))
+        val w2 = ResearchWatcher.restore(w1.snapshotJson())
+        val a = w2.upd(snap(emptySet(), job("b", 12_005.1, 12_020.0)), emptyList(), at(12_005.1))
+        assertEquals(listOf("research_switched"), a.map { it.kind })
     }
 
     @Test
@@ -117,7 +185,7 @@ class ResearchWatcherTest {
     fun aJobChangeCancelsTheOldWarningAndSetsANewOne() {
         val w = seededWithAlpha()
         w.upd(snap(emptySet(), job("b", 12_005.0, 12_020.0)), emptyList(), at(12_005.0))
-        assertTrue("Alpha's warning is gone", w.tk(at(12_010.0) - 240_000).isEmpty())
+        assertTrue("Alpha's warning is gone", w.tk(at(12_010.0) - 240_000).none { it.kind == "research_ending_soon" })
         val soon = w.tk(at(12_020.0) - 240_000)
         assertEquals(listOf("research_ending_soon"), soon.map { it.kind })
         assertTrue(soon[0].text.contains("Beta"))
@@ -152,9 +220,9 @@ class ResearchWatcherTest {
     fun severalTechsFinishingTogetherGiveOneAlertNotAFlood() {
         val w = ResearchWatcher().also { it.upd(snap(emptySet(), job("c", 12_000.0, 12_010.0)), emptyList(), at(12_001.0)) }
         val alerts = w.upd(snap(setOf("a", "b"), job("c", 12_005.0, 12_030.0)), emptyList(), at(12_005.0))
-        assertEquals(listOf("research_finished", "research_started"), alerts.map { it.kind })
+        assertEquals(listOf("research_finished"), alerts.map { it.kind })
         assertEquals("2 research projects finished", alerts[0].title)
-        assertEquals("Alpha, Beta finished.", alerts[0].text)
+        assertTrue(alerts[0].text, alerts[0].text.startsWith("Alpha, Beta finished. Started Gamma."))
     }
 
     @Test

@@ -10,7 +10,7 @@ and a plan checker for new colonies.
   updates (you can turn that off in Settings). See [PRIVACY.md](PRIVACY.md).
 * It keeps within the game's rate limit. It is not made, endorsed or supported by the game's team.
 
-Current version: **0.2.0**. Android 7.0 (API 24) or newer.
+Current version: **0.2.1**. Android 7.0 (API 24) or newer.
 
 ## Install
 
@@ -26,6 +26,10 @@ You need Android Studio (its bundled JDK is enough). From this folder:
 
 A release build is signed with your own keystore: create `keystore.properties` (it is git-ignored) with `storeFile`, `storePassword`,
 `keyAlias` and `keyPassword`, then run `./gradlew :app:assembleRelease`.
+
+## Feedback
+
+Bugs and ideas are welcome: open an issue on this page, or message **Joman-Nomos Conglomerate** in the game.
 
 ## Notes
 

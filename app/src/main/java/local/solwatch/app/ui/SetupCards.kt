@@ -35,6 +35,20 @@ import local.solwatch.app.watch.AndroidNotifier
 import local.solwatch.app.watch.NotifyLevel
 import local.solwatch.app.watch.PlannedNotification
 
+/** First-run help: how to make a key in the game. Shown on the Setup page until a key is saved. */
+@Composable
+fun KeyGuideCard() {
+    Section("How to get a key") {
+        Text("The app reads your own company through a key you make in the game. It can only read: it cannot play for you.")
+        Text("1. In the game, open Settings (the gear at the top right), then the Account tab.")
+        Text("2. Under API keys, tap Generate API key and give it a name, for example Sol Watch.")
+        Text("3. Tap All to tick every section, so every alert works (a section you leave out only switches off the alerts that need it), then tap Generate.")
+        Text("4. Tap Copy key. The game shows the key only once.")
+        Text("5. Come back here, paste it into the box above, tap Save key, then Check my key.")
+        Text("You can revoke the key in the same place at any time.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
 /** The game key: paste, save, remove. The key is never shown again after saving. */
 @Composable
 fun KeyCard(keySaved: Boolean, onKeySaved: (Boolean) -> Unit) {
@@ -162,13 +176,13 @@ fun TestNotifyCard() {
 fun ReportCard() {
     val context = LocalContext.current
     var copied by remember { mutableStateOf<String?>(null) }
-    Section("Report for Claude") {
-        Text("Copies a plain-text summary of what the app did: reads, settings, recent alerts and any problem. The key is never included.")
+    Section("Support report") {
+        Text("Copies a plain-text summary of what the app did: reads, settings, recent alerts and any problem. The key is never included. Paste it into a bug report or a message to the developer.")
         OutlinedButton(onClick = {
             val text = ReportCollector.build(context)
             context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Sol Watch report", text))
             runCatching { java.io.File(context.filesDir, "last_report.txt").writeText(text) } // also kept in the app's private folder
-            copied = "Copied ${text.length} characters. Paste it into the chat."
+            copied = "Copied ${text.length} characters. Paste it into your bug report or message."
         }) { Text("Copy report") }
         copied?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }

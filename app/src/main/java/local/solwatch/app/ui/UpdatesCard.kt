@@ -33,6 +33,17 @@ fun UpdatesCard() {
     val info by Graph.updateInfoState
     val busy by Graph.updateBusy
     val message by Graph.updateMessage
+    if (local.solwatch.app.BuildConfig.DEV) {
+        // the dev build is private: new dev builds arrive as files from the developer, and the public release page does not apply to it
+        var showDevNotes by remember { mutableStateOf(false) }
+        if (showDevNotes) WhatsNewDialog(WhatsNewNotes.current(context)) { showDevNotes = false }
+        Section("App updates") {
+            Text("Installed: Sol Watch ${UpdateRefresh.currentVersion(context)}")
+            Text("This is the dev build. It never looks for public updates: new dev builds come as files from the developer.", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = { showDevNotes = true }) { Text("What's new") }
+        }
+        return
+    }
     Section("App updates") {
         Text("Installed: Sol Watch ${UpdateRefresh.currentVersion(context)}")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

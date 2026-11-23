@@ -19,8 +19,8 @@ android {
     }
 
     defaultConfig {
-        versionCode = 18
-        versionName = "0.2.0"
+        versionCode = 19
+        versionName = "0.2.1"
         applicationId = "local.solwatch.app"
         minSdk = 24
         targetSdk = 37
