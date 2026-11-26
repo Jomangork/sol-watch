@@ -106,12 +106,7 @@ fun CalendarScreen(padding: PaddingValues) {
     val ahead = entries.filter { it.atMs >= now && CalendarTopics.matches(it, topic) }
     val next = remember(entries, now / 60_000) { CalendarTopics.nextMajor(entries, now) }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.padding(padding),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    TopList(padding, listState) {
         item { Text("Calendar", style = MaterialTheme.typography.headlineMedium) }
         if (next != null) item(key = "next_big") { NextBigCard(next, now) { openKey = CalendarBook.keyOf(next) } }
         item(key = "view_switch") {

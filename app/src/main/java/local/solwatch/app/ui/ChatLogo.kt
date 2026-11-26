@@ -36,6 +36,19 @@ fun ChatLogo(alertTitle: String) {
     )
 }
 
+/** True for an alliance chat alert (its title starts "Alliance chat: "). */
+internal fun isAllianceChatTitle(title: String): Boolean = title.startsWith("Alliance chat: ")
+
+/**
+ * For the Watch page: the sender's logo and, for alliance chat, our alliance's logo next to it, so an alliance message is not
+ * mistaken for global chat. Draws nothing for any other alert.
+ */
+@Composable
+fun ChatLogos(alertTitle: String) {
+    ChatLogo(alertTitle)
+    if (isAllianceChatTitle(alertTitle)) LogoImage(local.solwatch.app.service.Logos.ALLIANCE, 36.dp)
+}
+
 /** A saved game logo as a bitmap, enlarged by a whole number so the pixel art stays sharp. */
 private fun bitmapOf(code: String): Bitmap? {
     val logo = Logo.decode(code) ?: return null

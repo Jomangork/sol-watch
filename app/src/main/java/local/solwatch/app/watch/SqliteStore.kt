@@ -53,6 +53,7 @@ class SqliteStore(context: Context, name: String = "solwatch.db") :
         val where = ArrayList<String>()
         val args = ArrayList<String>()
         filter.topic?.let { where += "topic = ? COLLATE NOCASE"; args += it }
+        filter.kind?.let { where += "kind = ?"; args += it }
         if (filter.urgentOnly) where += "priority = 'URGENT'"
         val q = filter.query.trim()
         if (q.isNotEmpty()) {

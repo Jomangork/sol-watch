@@ -212,11 +212,7 @@ fun PlansScreen(padding: PaddingValues) {
             .firstNotNullOfOrNull { s -> s.bodies.firstOrNull { b -> b.plots.any { it.id == id } }?.let { "${s.name} > ${it.name}" } }
     }
 
-    LazyColumn(
-        modifier = Modifier.padding(padding),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    TopList(padding) {
         item { Text("Plans", style = MaterialTheme.typography.headlineMedium) }
         item {
             Text(

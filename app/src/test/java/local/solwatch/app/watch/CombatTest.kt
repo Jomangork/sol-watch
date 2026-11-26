@@ -59,7 +59,8 @@ class CombatTest {
             ),
             ctx(), clock, now,
         )
-        assertTrue(a.isEmpty())
+        // an ally gets a quiet notice (never an alarm); our own fleet, non-warships and places that are not ours say nothing
+        assertEquals(listOf("ally_fleet"), a.map { it.kind })
     }
 
     @Test
@@ -80,7 +81,7 @@ class CombatTest {
             {"id":7,"day":12099.5,"placeId":"y","attackerId":8,"defenderId":9}]"""
         val a = w.update(map(battles = next), ctx(), clock, now)
         assertEquals(listOf("battle_ours"), a.map { it.kind })
-        assertEquals("Rival Co attacked Company #22 at Ganymede base. The place was seized.", a[0].text)
+        assertEquals("Rival Co attacked us at Ganymede base. The place was seized. No ships were lost.", a[0].text)
         assertTrue(w.update(map(battles = next), ctx(), clock, now).isEmpty())
     }
 
@@ -175,7 +176,7 @@ class CombatTest {
         w.update(map(), c, clock, now) // baseline
         val siege = """[{"siteId":"yalode","attackerId":23,"defenderId":60,"startedDay":12100.0}]"""
         val a = w.update(map(sieges = siege), c, clock, now)
-        assertEquals(listOf("combat_ours"), a.map { it.kind })
+        assertEquals("an ally's siege that does not name us is an allied notice, not an alarm", listOf("combat_ally"), a.map { it.kind })
         assertTrue(a[0].text, a[0].text.contains("laid siege to") && a[0].text.contains("Yalode"))
         assertTrue(w.update(map(sieges = siege), c, clock, now).isEmpty())
     }
@@ -221,7 +222,7 @@ class CombatTest {
         )
         val alerts = CombatWatcher().update(data, ctx, clock, clock.realMsFor(12_165.0))
         println("real data: ${data.moves.size} fleet moves, ours ${ours.size} places, allies ${ally.memberIds.size}, incoming alerts ${alerts.size}: ${alerts.map { it.text }}")
-        assertTrue("with the navy counted as a friend, nothing in the saved sample is a threat: ${alerts.map { it.text }}", alerts.isEmpty())
+        assertTrue("with the navy counted as a friend, nothing in the saved sample is a threat: ${alerts.map { it.text }}", alerts.none { it.kind == "incoming_fleet" })
         assertFalse("never alerts about our own or allied fleets", alerts.any { a -> a.key.startsWith("incoming:") && data.moves.any { m -> "${m.id}>${m.toId}" == a.key.removePrefix("incoming:") && m.companyId in ctx.friends } })
         assertTrue(OwnFleetsWatcher().update(lists, ctx, clock, now).isEmpty()) // nothing of ours is fighting in the saved sample
     }

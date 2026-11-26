@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -33,6 +37,7 @@ import local.solwatch.app.watch.HistoryPolicy
 import local.solwatch.app.watch.IgnoreSettings
 import local.solwatch.app.watch.NetworkSettings
 import local.solwatch.app.watch.NotifyLevel
+import local.solwatch.app.watch.ToneOption
 import local.solwatch.app.watch.Tones
 import local.solwatch.app.watch.PowerText
 import local.solwatch.app.watch.Preset
@@ -188,7 +193,38 @@ private fun IgnoreList(title: String, entries: List<String>, hint: String, onCha
     }
 }
 
-/** Two tones for each audible level; the pick decides which Android channel Loud and Gentle alerts use. */
+/** Plays one shipped tone through the phone's ringtone player (not a notification, so Android's cooldown does not mute it). */
+private fun playTone(context: android.content.Context, tone: ToneOption) {
+    runCatching {
+        RingtoneManager.getRingtone(context, Uri.parse("android.resource://${context.packageName}/raw/${tone.rawName}"))?.play()
+    }
+}
+
+/** One family of tones as a drop-down: the picked tone with a Play button, and every tone in its list has its own Play button. */
+@Composable
+internal fun ToneDropdown(title: String, options: List<ToneOption>, selected: Int, onPick: (Int) -> Unit) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    val current = options[if (selected in options.indices) selected else 0]
+    Text(title, style = MaterialTheme.typography.titleSmall)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box {
+            OutlinedButton(onClick = { open = true }) { Text(current.label + "  ▾") }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                options.forEachIndexed { i, tone ->
+                    DropdownMenuItem(
+                        text = { Text(if (tone == current) tone.label + "  ✓" else tone.label) },
+                        onClick = { onPick(i); open = false },
+                        trailingIcon = { TextButton(onClick = { playTone(context, tone) }) { Text("Play") } },
+                    )
+                }
+            }
+        }
+        OutlinedButton(onClick = { playTone(context, current) }) { Text("Play") }
+    }
+}
+
+/** A tone family each for Loud, Gentle and chat, as drop-downs; the pick decides which Android channel the alerts use. */
 @Composable
 internal fun ToneCard() {
     val context = LocalContext.current
@@ -197,22 +233,10 @@ internal fun ToneCard() {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Notification sounds", style = MaterialTheme.typography.titleMedium)
             for (level in listOf(NotifyLevel.LOUD, NotifyLevel.GENTLE)) {
-                Text(level.label, style = MaterialTheme.typography.titleSmall)
-                Tones.options(level).forEachIndexed { i, tone ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = choice.indexFor(level) == i,
-                            onClick = { Graph.setTone(context, level, i) },
-                            label = { Text(tone.label) },
-                        )
-                        OutlinedButton(onClick = {
-                            runCatching {
-                                RingtoneManager.getRingtone(context, Uri.parse("android.resource://${context.packageName}/raw/${tone.rawName}"))?.play()
-                            }
-                        }) { Text("Play") }
-                    }
-                }
+                ToneDropdown(level.label, Tones.options(level), choice.indexFor(level)) { Graph.setTone(context, level, it) }
             }
+            ToneDropdown("Chat", Tones.chat, choice.chatIndex()) { Graph.setChatTone(context, it) }
+            Text("Chat is used by global and alliance chat when they are set to Gentle or Loud.", style = MaterialTheme.typography.bodySmall)
             Text(
                 "Play uses the phone's notification volume. Each sound is also a separate notification channel, so Android's own settings can still change it.",
                 style = MaterialTheme.typography.bodySmall,

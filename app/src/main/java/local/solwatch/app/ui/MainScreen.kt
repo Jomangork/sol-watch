@@ -70,11 +70,7 @@ fun MainScreen(padding: PaddingValues, onOpenSetup: () -> Unit = {}) {
         history = withContext(Dispatchers.IO) { Graph.store(context).recentAlerts(5) }
     }
 
-    LazyColumn(
-        modifier = Modifier.padding(padding),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    TopList(padding) {
         item {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LogoImage(local.solwatch.app.service.Logos.COMPANY, 44.dp)
@@ -108,7 +104,7 @@ fun MainScreen(padding: PaddingValues, onOpenSetup: () -> Unit = {}) {
         items(history, key = { it.id }) { row ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ChatLogo(row.alert.title)
+                    ChatLogos(row.alert.title)
                     Column(Modifier.weight(1f)) {
                         Text(row.alert.title, style = MaterialTheme.typography.titleSmall)
                         Text(row.alert.text)

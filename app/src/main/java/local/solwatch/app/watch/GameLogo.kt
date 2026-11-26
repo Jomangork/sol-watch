@@ -99,5 +99,12 @@ object GameLogo {
         return save(found.optString("logo", "").takeIf { it != "null" }, palette(found))
     }
 
+    /** Our alliance's name out of an `/alliance` reply, or null. */
+    fun allianceNameFrom(body: String, allianceId: Long?): String? {
+        val o = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val mine = o.optJSONObject("alliance")?.takeIf { allianceId == null || it.optLong("id", -1) == allianceId } ?: return null
+        return mine.optString("name", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+    }
+
     private fun palette(o: JSONObject): List<String>? = o.optJSONArray("logoPalette")?.let { a -> (0 until a.length()).map { a.optString(it, "") } }
 }

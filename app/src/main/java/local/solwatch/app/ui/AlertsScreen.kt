@@ -1,5 +1,6 @@
 package local.solwatch.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,13 +17,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import local.solwatch.app.service.Graph
 import local.solwatch.app.watch.AlertKinds
 import local.solwatch.app.watch.NotifyLevel
+
+/** The line under a category's name when it is closed: how many alerts it holds and how many of them have their own level. */
+internal fun categorySummary(total: Int, own: Int): String =
+    (if (total == 1) "1 alert" else "$total alerts") + if (own > 0) ", $own with their own level" else ""
 
 /**
  * Alerts grouped by category. Each category has one level (Loud, Gentle, Silent or None); every alert under it follows
@@ -33,6 +42,7 @@ fun NotifyLevelsPage(padding: PaddingValues, onBack: () -> Unit) {
     val context = LocalContext.current
     remember { Graph.store(context) } // loads the saved levels
     val policy by Graph.policyState
+    val open = remember { mutableStateListOf<String>() } // the categories that are expanded; all start closed
 
     SettingsPage(padding, "Levels by category", onBack) {
         item {
@@ -46,8 +56,21 @@ fun NotifyLevelsPage(padding: PaddingValues, onBack: () -> Unit) {
             val catLevel = policy.categoryLevel(category)
             item(key = "cat_$category") {
                 Card(modifier = Modifier.fillMaxWidth()) {
+                    val isOpen = category in open
+                    val kinds = AlertKinds.all.filter { it.category == category }
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(category, style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            Modifier.fillMaxWidth().clickable { if (isOpen) open.remove(category) else open.add(category) }
+                                .semantics { contentDescription = "$category, ${if (isOpen) "open" else "closed"}. Tap to ${if (isOpen) "close" else "open"}." },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(category, style = MaterialTheme.typography.titleMedium)
+                                Text(categorySummary(kinds.size, kinds.count { policy.isOwnChoice(it.id) }), style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(if (isOpen) "▾" else "▸", style = MaterialTheme.typography.titleLarge)
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             NotifyLevel.values().forEach { level ->
                                 FilterChip(
@@ -60,7 +83,7 @@ fun NotifyLevelsPage(padding: PaddingValues, onBack: () -> Unit) {
                     }
                 }
             }
-            items(AlertKinds.all.filter { it.category == category }, key = { it.id }) { kind ->
+            items(if (category in open) AlertKinds.all.filter { it.category == category } else emptyList(), key = { it.id }) { kind ->
                 val own = policy.isOwnChoice(kind.id)
                 val effective = policy.overrides[kind.id] ?: policy.categories[kind.category] ?: AlertKinds.defaultLevel(kind.id)
                 Card(modifier = Modifier.fillMaxWidth().padding(start = 16.dp)) {

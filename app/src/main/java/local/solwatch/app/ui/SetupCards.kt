@@ -155,7 +155,7 @@ fun TestNotifyCard() {
     val context = LocalContext.current
     val notifier = remember { AndroidNotifier(context) { Graph.toneChoice } }
     Section("Test notifications") {
-        Text("Sends one of each level, four seconds apart, so you can hear the difference.")
+        Text("Sends one of each level, four seconds apart, so you can hear the difference. To hear one tone on its own, use the Play buttons under Notification sounds: they are not affected by the Pixel setting called Notification cooldown, which turns the sound down for an app that alerts several times in a row.")
         OutlinedButton(onClick = {
             val now = System.currentTimeMillis()
             // Android plays only one sound per burst, so the three are sent four seconds apart.

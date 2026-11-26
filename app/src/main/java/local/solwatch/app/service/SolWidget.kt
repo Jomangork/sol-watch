@@ -221,6 +221,12 @@ class SolWidget : AppWidgetProvider() {
             views.setInt(R.id.w_alert_bar, "setBackgroundColor", if (urgent != null) p.warn else p.strong)
             views.setTextViewText(R.id.w_alert_title, urgent?.title ?: "All quiet")
             views.setTextColor(R.id.w_alert_title, if (urgent != null) p.warn else p.strong)
+            // the time of the urgent alert is always shown, on its own line, so a long text can shorten but the time never does
+            views.setViewVisibility(R.id.w_alert_time, if (urgent != null) View.VISIBLE else View.GONE)
+            if (urgent != null) {
+                views.setTextViewText(R.id.w_alert_time, local.solwatch.app.watch.UrgentWhen.text(now, urgent.realMs) { at, withDate -> TimeText.stamp(at, date = withDate) })
+                views.setTextColor(R.id.w_alert_time, p.soft)
+            }
             views.setTextViewText(R.id.w_alert_text, urgent?.text?.lineSequence()?.firstOrNull() ?: "No urgent alerts in the last 24 hours")
             views.setTextColor(R.id.w_alert_text, p.ink)
 

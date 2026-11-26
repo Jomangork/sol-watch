@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +64,16 @@ fun KitPlannerCard(
             }
             if (open) {
                 Text("Choose the kits and the app adds up what to bring and what it weighs. Numbers only: you decide what to compare them with.", style = MaterialTheme.typography.bodySmall)
+                var confirmClear by remember { mutableStateOf(false) }
+                var clearTick by remember { mutableStateOf(0) }
+                OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) { Text("Clear all") }
+                if (confirmClear) AlertDialog(
+                    onDismissRequest = { confirmClear = false },
+                    title = { Text("Clear all kit amounts?") },
+                    text = { Text("The kits, crew and tonnages you entered are cleared. The upkeep buffer stays.") },
+                    confirmButton = { TextButton(onClick = { confirmClear = false; clearTick++; onChange(settings.cleared()) }) { Text("Clear all") } },
+                    dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+                )
                 var stepSize by remember { mutableStateOf(1) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Step", style = MaterialTheme.typography.bodySmall)
@@ -75,10 +87,10 @@ fun KitPlannerCard(
                 Stepper("Crew (optional)", settings.crew, step = stepSize) { onChange(settings.copy(crew = it).clamped()) }
                 Stepper("Upkeep buffer (real days)", settings.bufferDays, step = stepSize) { onChange(settings.copy(bufferDays = it).clamped()) }
 
-                var avail by remember { mutableStateOf(fmt(settings.availableT)) }
-                var loaded by remember { mutableStateOf(fmt(settings.loadedT)) }
-                var mech by remember { mutableStateOf(fmt(settings.mechanicalT)) }
-                var org by remember { mutableStateOf(fmt(settings.organicT)) }
+                var avail by remember(clearTick) { mutableStateOf(fmt(settings.availableT)) }
+                var loaded by remember(clearTick) { mutableStateOf(fmt(settings.loadedT)) }
+                var mech by remember(clearTick) { mutableStateOf(fmt(settings.mechanicalT)) }
+                var org by remember(clearTick) { mutableStateOf(fmt(settings.organicT)) }
                 val num = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 OutlinedTextField(
                     value = avail, onValueChange = { avail = it; onChange(settings.copy(availableT = parse(it)).clamped()) },

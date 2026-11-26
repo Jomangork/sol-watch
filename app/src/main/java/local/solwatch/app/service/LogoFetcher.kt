@@ -61,6 +61,7 @@ object LogoFetcher {
             notes += "Your company is not in an alliance."
         } else {
             val (al, aProblem) = body("/alliance")
+            al?.let { GameLogo.allianceNameFrom(it, allianceId) }?.let { Graph.setAllianceName(context, it) }
             val allianceLogo = al?.let { GameLogo.allianceFrom(it, allianceId) }
             if (allianceLogo != null) {
                 Logos.setCode(context, Logos.ALLIANCE, allianceLogo)

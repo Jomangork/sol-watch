@@ -45,11 +45,7 @@ private enum class Page(val title: String, val parent: Page?) {
 @Composable
 fun SettingsPage(padding: PaddingValues, title: String, onBack: () -> Unit, content: LazyListScope.() -> Unit) {
     BackHandler(onBack = onBack)
-    LazyColumn(
-        modifier = Modifier.padding(padding),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    TopList(padding) {
         item {
             Column {
                 TextButton(onClick = onBack) { Text("Back to Settings") }
@@ -163,11 +159,7 @@ private fun SettingsHome(padding: PaddingValues, open: (Page) -> Unit) {
         Triple(Page.WIDGET, "Widget", "${widget.items} items, logo ${if (widget.showLogo) "on" else "off"}"),
         Triple(Page.DATA, "Data", "History kept $days days"),
     )
-    LazyColumn(
-        modifier = Modifier.padding(padding),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    TopList(padding) {
         item { Text("Settings", style = MaterialTheme.typography.headlineMedium) }
         rows.forEach { (page, title, summary) ->
             item(key = page.name) {

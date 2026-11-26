@@ -94,7 +94,7 @@ class ChatCombatRunnerTest {
         val first = s.runner.step(mapSet)
         assertEquals(listOf("incoming_fleet"), first.alerts.map { it.kind })
         assertTrue(first.alerts[0].text, first.alerts[0].text.contains("Company #51 is sending 2 Cruiser from callisto/b to our Ganymede base"))
-        assertEquals(setOf("/clock", "/me", "/alliance", "/fleets", "/reference/military", "/reference/places", "/company", "/fleets/map"), s.paths().toSet())
+        assertEquals(setOf("/clock", "/me", "/alliance", "/fleets", "/companies", "/reference/military", "/reference/places", "/company", "/fleets/map"), s.paths().toSet())
         val before = s.paths().size
         s.advance(31_000)
         val second = s.runner.step(mapSet)
@@ -109,8 +109,8 @@ class ChatCombatRunnerTest {
         val s = Setup(store = st)
         // reuse the world wiring on a store-backed setup
         val wired = setup(w)
-        w.fleetMap = move(2, 23, "ganymede/b") // an ally
-        assertTrue(wired.runner.step(mapSet).alerts.isEmpty())
+        w.fleetMap = move(2, 23, "ganymede/b") // an ally: a quiet notice, never an alarm
+        assertEquals(listOf("ally_fleet"), wired.runner.step(mapSet).alerts.map { it.kind })
 
         val w2 = World()
         w2.fleetMap = move(3, 51, "ganymede/b")
@@ -154,7 +154,8 @@ class ChatCombatRunnerTest {
         w.fleetMap = move(1, 99, "ganymede/b") // company 99 is the navy in the fake /fleets reply
         val s = setup(w)
         val step = s.runner.step(mapSet) // only the fleet-map check is on
-        assertTrue("the navy is not a threat: ${step.alerts.map { it.text }}", step.alerts.isEmpty())
+        assertTrue("the navy is not a threat: ${step.alerts.map { it.text }}", step.alerts.none { it.kind == "incoming_fleet" })
+        assertEquals(listOf("ally_fleet"), step.alerts.map { it.kind })
         assertEquals("/fleets read once to learn the navy", 1, s.paths().count { it == "/fleets" })
         s.advance(31_000)
         s.runner.step(mapSet)

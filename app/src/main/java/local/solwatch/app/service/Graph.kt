@@ -43,6 +43,9 @@ object Graph {
     /** Per-path read counts of the running (or last) watcher, for the report. */
     @Volatile var statsProvider: (() -> Map<String, PathStats>)? = null
 
+    /** The shape of data the app does not read yet, for the report (field names only). */
+    @Volatile var seenProvider: (() -> List<String>)? = null
+
     /** The calendar as the screen shows it; refreshed whenever the book changes. */
     val calendar = mutableStateOf<List<CalendarEntry>>(emptyList())
     val forecasts = mutableStateOf<List<Forecast>>(emptyList())
@@ -161,6 +164,14 @@ object Graph {
         private set
     /** Logos of other companies by name (empty text = looked, none), for chat lines. Kept in the store, not in the settings backup. */
     val otherLogos = mutableStateOf<Map<String, String>>(emptyMap())
+    /** Our alliance's name as the game last gave it (read with the logos); null until the first logo update. */
+    val allianceName = mutableStateOf<String?>(null)
+
+    fun setAllianceName(context: Context, name: String) {
+        allianceName.value = name
+        runCatching { store(context).saveState("alliance_name", name) }
+    }
+
     /** Counts up whenever a logo changes, so screens that show one redraw. */
     val logoVersion = mutableStateOf(0)
 
@@ -213,6 +224,7 @@ object Graph {
         updatesOnState.value = updatesOn
         updateInfo = UpdateState.fromJson(runCatching { it.loadState("update_info") }.getOrNull())
         otherLogos.value = runCatching { it.loadState("other_logos")?.let { j -> JSONObject(j).let { o -> o.keys().asSequence().associateWith { k -> o.optString(k) } } } }.getOrNull() ?: emptyMap()
+        allianceName.value = runCatching { it.loadState("alliance_name") }.getOrNull()?.takeIf { n -> n.isNotBlank() }
         updateInfoState.value = updateInfo
         myRulesState.value = myRules
         widget = WidgetSettings.fromJson(settings.optJSONObject("widget")?.toString())
@@ -365,6 +377,13 @@ object Graph {
     fun setTone(context: Context, level: NotifyLevel, index: Int) {
         val s = store(context)
         toneChoice = toneChoice.with(level, index)
+        toneState.value = toneChoice
+        saveSettings(s)
+    }
+
+    fun setChatTone(context: Context, index: Int) {
+        val s = store(context)
+        toneChoice = toneChoice.withChat(index)
         toneState.value = toneChoice
         saveSettings(s)
     }

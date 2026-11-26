@@ -25,6 +25,18 @@ class EventLog(private val max: Int = 60) {
     @Synchronized
     fun lines(): List<String> = lines.toList()
 
+    /** Connection moments (phone network lost or back, game server down or back) are kept apart, so busy turns never push them out. */
+    private val connection = ArrayDeque<String>()
+
+    @Synchronized
+    fun addConnection(atMs: Long, text: String) {
+        connection.addLast("${stamp(atMs)} $text")
+        while (connection.size > 30) connection.removeFirst()
+    }
+
+    @Synchronized
+    fun connectionLines(): List<String> = connection.toList()
+
     private fun stamp(ms: Long) = SimpleDateFormat("d MMM HH:mm:ss", Locale.ENGLISH).format(Date(ms))
 }
 
@@ -50,6 +62,10 @@ class ReportInput(
     val quiet: QuietHours = QuietHours(),
     /** Lines for the Power section (what the app itself causes); empty = no section. */
     val powerLines: List<String> = emptyList(),
+    /** Phone network and game server moments, oldest first; empty = no section. */
+    val connectionLines: List<String> = emptyList(),
+    /** The shape of data the app does not read yet (field names only, never values); empty = no section. */
+    val seenLines: List<String> = emptyList(),
 )
 
 /**
@@ -118,6 +134,16 @@ object ReportBuilder {
         title("Recent alerts (newest first, up to 25)")
         if (i.recentAlerts.isEmpty()) line("None.")
         i.recentAlerts.take(25).forEach { line("${full(it.alert.realMs)} [${it.alert.kind}] ${it.alert.title}: ${it.alert.text}") }
+
+        if (i.connectionLines.isNotEmpty()) {
+            title("Connection (phone network and game server, this run)")
+            i.connectionLines.takeLast(30).forEach { line(it) }
+        }
+
+        if (i.seenLines.isNotEmpty()) {
+            title("Seen in the game data (the shape only: field names, no values)")
+            i.seenLines.forEach { line(it) }
+        }
 
         title("Recent activity (turns with reads, alerts or problems)")
         if (i.events.isEmpty()) line("None.")

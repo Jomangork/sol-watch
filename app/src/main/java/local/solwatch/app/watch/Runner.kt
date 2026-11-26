@@ -37,7 +37,13 @@ class Runner(
     } ?: ResearchWatcher(),
     val scheduler: Scheduler = Scheduler(),
     private val outage: OutageTracker = OutageTracker(),
+    /** True when the phone itself has no connection (see [ConnectionState]); then failed reads are not blamed on the game server. */
+    private val phoneOffline: () -> Boolean = { false },
+    /** Called with a one-line note about the connection, for the Support report. */
+    private val connectionNote: (Long, String) -> Unit = { _, _ -> },
 ) {
+    private var downBlamedOnPhone = false
+
     data class Step(
         val alerts: List<Alert>,
         val reads: Int,
@@ -170,6 +176,7 @@ class Runner(
             saveIfChanged(st, STATE_CONTRACTS, contractsWatch.snapshotJson())
             saveIfChanged(st, STATE_BALLOT, ballotWatch.snapshotJson())
             saveIfChanged(st, STATE_STANDING, standingWatch.snapshotJson())
+            saveIfChanged(st, STATE_HALCYON, halcyonWatch.snapshotJson())
             saveIfChanged(st, STATE_GAMEVERSION, gameVersion.snapshotJson())
             saveIfChanged(st, STATE_NEWPLACES, newPlaces.snapshotJson())
             saveIfChanged(st, STATE_GIFT, giftWatch.snapshotJson())
@@ -282,6 +289,7 @@ class Runner(
             alerts += ballotWatch.update(b, clock, wallMs())
         }
         runCatching { StandingParse.parse(bodyOf(result)) }.getOrNull()?.let { alerts += standingWatch.update(it, clock, wallMs()) }
+        runCatching { HalcyonParse.parse(bodyOf(result)) }.getOrNull()?.let { alerts += halcyonWatch.update(it, clock, wallMs()) }
         alerts += dealsWatch.update(state, placeNames, goods?.mapValues { it.value.name } ?: emptyMap(), clock, wallMs()) { good, place -> stockQtyNow["$place|$good"] }
         scheduler.done(Check.FACTIONS, time.nowMs())
         scheduler.clearTimer(Check.FACTIONS)
@@ -367,6 +375,13 @@ class Runner(
     /** Gets the logos read from `/companies` (name to saved logo, empty when none). Set by the service. */
     @Volatile var onLogos: (Map<String, String>) -> Unit = {}
     private var logosTriedAt = Long.MIN_VALUE
+
+    /** The shape of lists the app does not read yet (see [ShapeNote]), for the Support report. */
+    @Volatile private var seenShapesMap: Map<String, String> = emptyMap()
+    fun seenShapes(): List<String> = seenShapesMap.map { (k, v) -> "$k: $v" }
+
+    /** Gets our alliance's name from `/alliance` (read every half hour for the allies). Set by the service. */
+    @Volatile var onAllianceName: (String) -> Unit = {}
     val chat: ChatWatcher = restoreOr(STATE_CHAT, { ChatWatcher.restore(it) }) { ChatWatcher() }
     val combat: CombatWatcher = restoreOr(STATE_COMBAT, { CombatWatcher.restore(it) }) { CombatWatcher() }
     val ownFleets: OwnFleetsWatcher = restoreOr(STATE_OWN, { OwnFleetsWatcher.restore(it) }) { OwnFleetsWatcher() }
@@ -384,6 +399,7 @@ class Runner(
     val newPlaces: NewPlacesWatcher = restoreOr(STATE_NEWPLACES, { NewPlacesWatcher.restore(it) }) { NewPlacesWatcher() }
     val ballotWatch: BallotWatcher = restoreOr(STATE_BALLOT, { BallotWatcher.restore(it) }) { BallotWatcher() }
     val standingWatch: StandingWatcher = restoreOr(STATE_STANDING, { StandingWatcher.restore(it) }) { StandingWatcher() }
+    val halcyonWatch: HalcyonWatcher = restoreOr(STATE_HALCYON, { HalcyonWatcher.restore(it) }) { HalcyonWatcher() }
     val giftWatch: DailyGiftWatcher = restoreOr(STATE_GIFT, { DailyGiftWatcher.restore(it) }) { DailyGiftWatcher() }
     private var ballotNow: BallotState? = null
     val contractsWatch: ContractWatcher = restoreOr(STATE_CONTRACTS, { ContractWatcher.restore(it) }) { ContractWatcher() }
@@ -520,7 +536,7 @@ class Runner(
         alerts += chat.update(messages, myId, chatGlobal, chatAlliance, clock) { muted.chatMuted(it.companyId, it.companyName) }
         // logos of the companies that talk: one read of /companies (about 30 KiB, 304 when unchanged) when someone new appears, at most every 6 hours
         val known = logoNames()
-        if (messages.any { it.companyName !in known } && stale(logosTriedAt, 6 * 3_600_000L)) {
+        if (messages.any { it.companyName !in known } && stale(logosTriedAt, 30 * 60_000L)) {
             logosTriedAt = time.nowMs()
             read("/companies", Check.CHAT, optional = true)?.let { r -> runCatching { GameLogo.allFrom(bodyOf(r)) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let(onLogos) }
         }
@@ -541,6 +557,7 @@ class Runner(
         } catch (e: JSONException) {
             return badData(Check.CRAFT)
         }
+        runCatching { ShapeNote.of(bodyOf(result), listOf("stranded", "standingLaunches")) }.getOrNull()?.let { seenShapesMap = it }
         lastCraft = data.missions
         safeModeNow = data.safeMode
         missionNamesNow = data.missions.associate { it.id to it.name }
@@ -600,6 +617,7 @@ class Runner(
         if (!ensureMe(owner)) return null
         ensureAlliance(owner)
         ensureNavy(owner)
+        ensureCompanyNames(owner)
         ensureMilitary(owner)
         ensurePlaces(owner)
         ensureOurPlaces(owner)
@@ -645,6 +663,22 @@ class Runner(
         }
     }
 
+    /**
+     * Every company's name from `/companies`, so a fleet alert says "Random Sums" and not "Company #15" when that company never
+     * spoke in chat. Optional: a failed read just leaves the numbers. Read at most every 6 hours (304 when unchanged).
+     */
+    private fun ensureCompanyNames(owner: Check) {
+        if (!stale(companyListAt, 6 * 3_600_000L)) return
+        companyListAt = time.nowMs() - 6 * 3_600_000L + RETRY_CONTEXT_MS // on failure, try again soon
+        val r = read("/companies", owner, optional = true) ?: return
+        runCatching { CombatParse.companyNames(bodyOf(r)) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { names ->
+            names.forEach { (id, name) -> companyNames.putIfAbsent(id, name) }
+            companyListAt = time.nowMs()
+        }
+    }
+
+    private var companyListAt = Long.MIN_VALUE
+
     private fun ensureAlliance(owner: Check) {
         if (!stale(allianceAt, HALF_HOUR_MS)) return
         allianceAt = time.nowMs() - HALF_HOUR_MS + RETRY_CONTEXT_MS // on failure, try again soon
@@ -653,6 +687,7 @@ class Runner(
             allyIds = it.memberIds
             marked = it.hostileMarked
             companyNames.putAll(it.names)
+            if (it.name.isNotEmpty()) onAllianceName(it.name)
             allianceAt = time.nowMs()
         }
     }
@@ -749,12 +784,30 @@ class Runner(
         val result = api.get(path)
         if (result !is ApiResult.Paused) reads++
         when (outage.record(result)) {
-            OutageTracker.Event.WENT_DOWN -> alerts += outageAlert(
-                "server_unreachable", "Server unreachable", "The game server isn't answering. Alerts may be late until it is back.",
-            )
-            OutageTracker.Event.RECOVERED -> alerts += outageAlert(
-                "server_recovered", "Server reachable again", "The game server is answering again.",
-            )
+            OutageTracker.Event.WENT_DOWN -> if (phoneOffline()) {
+                // The phone has no connection: not the game's fault. A quiet line for the history only (Low priority = no notification).
+                downBlamedOnPhone = true
+                connectionNote(wallMs(), "connection: reads failing, the phone has no connection (not blamed on the game server)")
+                alerts += outageAlert(
+                    "phone_offline", "Phone offline", "The phone has no connection, so the game could not be reached. Reads resume when it is back.", Priority.LOW,
+                )
+            } else {
+                downBlamedOnPhone = false
+                connectionNote(wallMs(), "connection: game server not answering, the phone has a connection")
+                alerts += outageAlert(
+                    "server_unreachable", "Server unreachable", "The game server isn't answering. Alerts may be late until it is back.",
+                )
+            }
+            OutageTracker.Event.RECOVERED -> if (downBlamedOnPhone) {
+                downBlamedOnPhone = false
+                connectionNote(wallMs(), "connection: reads working again (after the phone was offline)")
+                alerts += outageAlert("phone_online", "Phone back online", "Reads to the game work again.", Priority.LOW)
+            } else {
+                connectionNote(wallMs(), "connection: game server answering again")
+                alerts += outageAlert(
+                    "server_recovered", "Server reachable again", "The game server is answering again.",
+                )
+            }
             OutageTracker.Event.NONE -> Unit
         }
         val now = time.nowMs()
@@ -890,9 +943,9 @@ class Runner(
         )
     }
 
-    private fun outageAlert(kind: String, title: String, text: String): Alert {
+    private fun outageAlert(kind: String, title: String, text: String, priority: Priority = Priority.NORMAL): Alert {
         val wall = wallMs()
-        return Alert(kind, Priority.NORMAL, title, text, clock?.gameDayAt(wall) ?: Double.NaN, wall, "$kind:$wall", "fetch", "Server")
+        return Alert(kind, priority, title, text, clock?.gameDayAt(wall) ?: Double.NaN, wall, "$kind:$wall", "fetch", "Server")
     }
 
     companion object {
@@ -916,6 +969,7 @@ class Runner(
         const val STATE_CONTRACTS = "contract_watch"
         const val STATE_BALLOT = "ballot_watch"
         const val STATE_STANDING = "standing_watch"
+        const val STATE_HALCYON = "halcyon_watch"
         const val STATE_GAMEVERSION = "game_version"
         const val STATE_NEWPLACES = "new_places"
         const val STATE_GIFT = "gift_watch"

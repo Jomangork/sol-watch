@@ -4,9 +4,10 @@ package local.solwatch.app.watch
 data class StoredAlert(val id: Long, val alert: Alert, val savedAtMs: Long)
 
 /** Which history rows to show. Every part is optional and they combine (all must match). Capital letters never matter. */
-data class HistoryFilter(val topic: String? = null, val urgentOnly: Boolean = false, val query: String = "") {
+data class HistoryFilter(val topic: String? = null, val urgentOnly: Boolean = false, val query: String = "", val kind: String? = null) {
     fun matches(a: Alert): Boolean =
         (topic == null || a.topic.equals(topic, ignoreCase = true)) &&
+            (kind == null || a.kind == kind) &&
             (!urgentOnly || a.priority == Priority.URGENT) &&
             (query.isBlank() || listOf(a.title, a.text, a.kind).any { it.contains(query.trim(), ignoreCase = true) })
 }

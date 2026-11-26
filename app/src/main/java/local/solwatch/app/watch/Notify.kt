@@ -87,6 +87,8 @@ data class PlannedNotification(
     val lines: List<String>,
     val whenMs: Long,
     val catchUp: Boolean,
+    /** True when every alert in it is a chat message: audible chat uses the chat tone, whatever Loud or Gentle tone is picked. */
+    val chat: Boolean = false,
 )
 
 /**
@@ -145,13 +147,14 @@ class Notifier(
         val shown = alerts.map { it to adjusted(policy.levelFor(it)) }.filter { it.second != NotifyLevel.NONE }
         if (shown.isEmpty()) return null
         val level = shown.minOf { it.second } // loudest wins (enum order)
+        val allChat = shown.all { it.first.kind.startsWith("chat_") }
         if (shown.size == 1) {
             val a = shown[0].first
-            return PlannedNotification(idFor(listOf(a)), level, a.title, a.text, listOf(a.text), a.realMs, catchUp = false)
+            return PlannedNotification(idFor(listOf(a)), level, a.title, a.text, listOf(a.text), a.realMs, catchUp = false, chat = allChat)
         }
         return PlannedNotification(
             idFor(shown.map { it.first }), level, "${shown.size} SOL alerts", shown[0].first.title,
-            shown.map { line(it.first) }, shown.maxOf { it.first.realMs }, catchUp = false,
+            shown.map { line(it.first) }, shown.maxOf { it.first.realMs }, catchUp = false, chat = allChat,
         )
     }
 
@@ -174,10 +177,10 @@ object AlertKinds {
     /** [fixed] is the built-in level of kinds that do not just follow their category (urgent = Loud, low priority = None). */
     data class Info(val id: String, val label: String, val about: String, val category: String, val fixed: NotifyLevel?)
 
-    val categories = listOf("Research", "Calendar", "Combat", "Craft", "Company", "Industry", "Power", "Hazards", "Contracts", "Politics", "My alerts", "Chat", "Server")
+    val categories = listOf("Research", "Calendar", "Combat", "Craft", "Company", "Industry", "Power", "Hazards", "Contracts", "Politics", "My alerts", "Chat", "Allies", "Server")
 
-    /** The built-in level of a whole category (Gentle is the owner's pick; chat starts quiet). */
-    fun categoryDefault(category: String): NotifyLevel = if (category == "Chat") NotifyLevel.SILENT else NotifyLevel.GENTLE
+    /** The built-in level of a whole category (Gentle is the owner's pick; chat and allies start quiet). */
+    fun categoryDefault(category: String): NotifyLevel = if (category == "Chat" || category == "Allies") NotifyLevel.SILENT else NotifyLevel.GENTLE
 
     fun info(id: String): Info? = all.firstOrNull { it.id == id }
 
@@ -191,6 +194,11 @@ object AlertKinds {
         Info("calendar_reminder", "Calendar reminder", "A reminder you set yourself on a calendar entry (Calendar, open an entry, Remind me).", "Calendar", null),
         Info("calendar_countdown", "Calendar countdown", "72, 48, 24, 12, 4 and 1 hours before big dated changes, such as the landing rules.", "Calendar", null),
         Info("incoming_fleet", "Incoming fleet", "A rival warship fleet is heading for one of our places. Sent even for what is already under way when the app starts.", "Combat", NotifyLevel.LOUD),
+        Info("halcyon_theft", "Halcyon break-in", "Pirates broke into the Halcyon Arms Exchange and stole ships; its prices rise 10% for a while. One alert per theft.", "Politics", null),
+        Info("battle_ally", "Allied battle", "A battle in which a member of your alliance (or its navy) fought, and you did not. Names who fought and what each side lost. Quiet by default.", "Allies", null),
+        Info("wreck_ally", "Allied ships wrecked", "Ships of your alliance (or its navy) were wrecked: one alert per battle, with the ship types.", "Allies", null),
+        Info("combat_ally", "Allied combat", "A fight under way or a siege that involves your alliance but not you.", "Allies", null),
+        Info("ally_fleet", "Allied fleet heading for us", "A warship fleet of your alliance (or its navy) is heading for one of our places. Quiet by default: no sound.", "Allies", null),
         Info("battle_ours", "Battle involving us", "A battle where we or an ally fought.", "Combat", NotifyLevel.LOUD),
         Info("combat_ours", "Siege or fight involving us", "A new siege, fight or wreck that names us or an ally.", "Combat", NotifyLevel.LOUD),
         Info("our_combat", "Our fleet in combat", "One of our own fleets is in a battle, duel or siege.", "Combat", NotifyLevel.LOUD),

@@ -88,7 +88,11 @@ class WatchService : Service() {
         Graph.startedAtMs = System.currentTimeMillis()
         Graph.statsProvider = { api.statsSnapshot() }
         Graph.events.add(System.currentTimeMillis(), "watching started")
-        val runner = Runner(api, MonotonicTime, { System.currentTimeMillis() }, store, Graph.book(applicationContext), Graph.reminders(applicationContext))
+        val runner = Runner(
+            api, MonotonicTime, { System.currentTimeMillis() }, store, Graph.book(applicationContext), Graph.reminders(applicationContext),
+            phoneOffline = ::phoneOffline,
+            connectionNote = { at, text -> Graph.events.addConnection(at, text) },
+        )
         val notifier = Notifier(Graph.notifyPolicy, AndroidNotifier(applicationContext) { Graph.toneChoice })
         val watch = WatchLoop(runner, notifier, { Graph.network.active(Graph.isMetered(applicationContext)) }, MonotonicTime, { System.currentTimeMillis() }) {
             Graph.status.value = it
@@ -112,6 +116,9 @@ class WatchService : Service() {
             runner.contractFilter = Graph.contractFilter
             runner.logoNames = { Graph.otherLogos.value.keys }
             runner.onLogos = { Graph.setOtherLogos(applicationContext, it) }
+            runner.onAllianceName = { name -> if (Graph.allianceName.value != name) Graph.setAllianceName(applicationContext, name) }
+            Graph.seenProvider = { runner.seenShapes() }
+            ApiSpecHook.tick(applicationContext) // dev build only: notices a change in the game's API description
             while (true) runner.external.add(Graph.externalAlerts.poll() ?: break) // e.g. a new app version
             notifier.quiet = Graph.quiet
             val wake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "solwatch:step").apply { acquire(120_000) }
@@ -210,16 +217,31 @@ class WatchService : Service() {
     private fun registerNetworkCallback() {
         val cm = getSystemService(ConnectivityManager::class.java)
         val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = maybeWake(wakeDecider.onAvailable(Graph.isMetered(applicationContext)), "network available")
+            override fun onAvailable(network: Network) {
+                Graph.events.addConnection(System.currentTimeMillis(), "connection: phone network available (${if (Graph.isMetered(applicationContext)) "mobile data" else "Wi-Fi"})")
+                maybeWake(wakeDecider.onAvailable(Graph.isMetered(applicationContext)), "network available")
+            }
             override fun onCapabilitiesChanged(network: Network, caps: android.net.NetworkCapabilities) =
                 maybeWake(wakeDecider.onMeteredMaybeChanged(Graph.isMetered(applicationContext)), "network changed")
             override fun onLost(network: Network) {
                 wakeDecider.onLost()
-                Graph.events.add(System.currentTimeMillis(), "network lost")
+                lastNetworkLostMs = System.currentTimeMillis()
+                Graph.events.add(lastNetworkLostMs, "network lost")
+                Graph.events.addConnection(lastNetworkLostMs, "connection: phone network lost")
             }
         }
         networkCallback = cb
         runCatching { cm.registerDefaultNetworkCallback(cb) }
+    }
+
+    @Volatile private var lastNetworkLostMs = 0L
+
+    /** True when Android reports no internet connection now, or the connection dropped in the last two minutes. */
+    private fun phoneOffline(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val caps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+        val connected = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        return local.solwatch.app.watch.ConnectionState.phoneOffline(connected, System.currentTimeMillis(), lastNetworkLostMs)
     }
 
     private fun maybeWake(wake: Boolean, why: String) {

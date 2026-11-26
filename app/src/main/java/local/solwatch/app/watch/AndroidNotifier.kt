@@ -56,6 +56,15 @@ class AndroidNotifier(
                     )
                 }
             }
+            Tones.chat.forEachIndexed { i, tone ->
+                nm.createNotificationChannel(
+                    NotificationChannel(chatChannelId(i), "Chat: ${tone.label}", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                        description = "Global and alliance chat when set to Gentle or Loud: its own soft tone, no vibration, no pop-up"
+                        setSound(Uri.parse("android.resource://${context.packageName}/raw/${tone.rawName}"), attrs)
+                        enableVibration(false)
+                    },
+                )
+            }
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_SILENT, "Silent", NotificationManager.IMPORTANCE_LOW).apply {
                     description = "Text only, waits quietly in the notification shade: no sound, no vibration"
@@ -81,7 +90,7 @@ class AndroidNotifier(
             context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val b = NotificationCompat.Builder(context, channelFor(n.level, tones()))
+        val b = NotificationCompat.Builder(context, channelFor(n.level, tones(), n.chat))
             .setSmallIcon(local.solwatch.app.R.drawable.ic_notify) // white-only logo (tools/logo/make_logo.py)
             .setColor(0xFFFFD45A.toInt()) // the logo's gold tints the icon in the shade
             .setContentTitle(n.title)
@@ -111,6 +120,7 @@ class AndroidNotifier(
             "solwatch_loud_v3", "solwatch_gentle_v3",
             "solwatch_loud_0_v4", "solwatch_loud_1_v4", "solwatch_gentle_0_v4", "solwatch_gentle_1_v4",
             "solwatch_loud_0_v5", "solwatch_loud_1_v5", "solwatch_gentle_0_v5", "solwatch_gentle_1_v5",
+            "solwatch_chat_v1",
         )
         val LOUD_VIBRATION = longArrayOf(0, 500, 250, 500, 250, 500)
         private const val MAX_LINES = 6
@@ -118,10 +128,13 @@ class AndroidNotifier(
         /** The channel id for a Loud or Gentle tone (index into [Tones]); the version is bumped when a channel must change. */
         fun channelId(level: NotifyLevel, toneIndex: Int): String = "solwatch_${level.name.lowercase()}_${toneIndex}_v6"
 
-        fun channelFor(level: NotifyLevel, choice: ToneChoice): String = when (level) {
-            NotifyLevel.LOUD, NotifyLevel.GENTLE -> channelId(level, choice.indexFor(level))
+        fun channelFor(level: NotifyLevel, choice: ToneChoice, chat: Boolean = false): String = when (level) {
+            NotifyLevel.LOUD, NotifyLevel.GENTLE -> if (chat) chatChannelId(choice.chatIndex()) else channelId(level, choice.indexFor(level))
             else -> CHANNEL_SILENT
         }
+
+        /** Audible chat (global and alliance) has its own tones and channels (one per tone): soft, no vibration, no pop-up. */
+        fun chatChannelId(toneIndex: Int): String = "solwatch_chat_${toneIndex}_v2"
 
         fun priorityFor(level: NotifyLevel): Int = when (level) {
             NotifyLevel.LOUD -> NotificationCompat.PRIORITY_HIGH

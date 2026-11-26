@@ -95,3 +95,16 @@ object GlanceText {
     /** A place or body id as plain words when no name is known: "churyumov_gerasimenko" becomes "Churyumov Gerasimenko". */
     fun tidy(id: String): String = id.replace('_', ' ').split(' ').filter { it.isNotEmpty() }.joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
 }
+
+/** The time line of the widget's urgent alert: how long ago and the clock time, with the date only when it is not today. */
+object UrgentWhen {
+    fun sameDay(a: Long, b: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Boolean {
+        val x = java.util.Calendar.getInstance(zone).apply { timeInMillis = a }
+        val y = java.util.Calendar.getInstance(zone).apply { timeInMillis = b }
+        return x.get(java.util.Calendar.YEAR) == y.get(java.util.Calendar.YEAR) && x.get(java.util.Calendar.DAY_OF_YEAR) == y.get(java.util.Calendar.DAY_OF_YEAR)
+    }
+
+    /** "2 h 10 min ago · 3:12 AM" (or "... ago · 24 Nov 3:12 AM" when it was not today). [stamp] writes a time, with or without the date. */
+    fun text(nowMs: Long, atMs: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault(), stamp: (Long, Boolean) -> String): String =
+        local.solwatch.app.ui.TimeText.span(maxOf(0L, nowMs - atMs)) + " ago · " + stamp(atMs, !sameDay(nowMs, atMs, zone))
+}

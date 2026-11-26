@@ -32,6 +32,8 @@ object ReportCollector {
             calendar = Graph.book(context).visible(),
             recentAlerts = runCatching { store.recentAlerts(25) }.getOrDefault(emptyList()),
             events = Graph.events.lines(),
+            connectionLines = Graph.events.connectionLines(),
+            seenLines = runCatching { Graph.seenProvider?.invoke() }.getOrNull().orEmpty(),
             keyPresent = keys.exists(),
             quiet = Graph.quiet,
             powerLines = local.solwatch.app.watch.PowerText.lines(Graph.powerLog, Graph.screenWindows, System.currentTimeMillis(), Graph.batteryNote),

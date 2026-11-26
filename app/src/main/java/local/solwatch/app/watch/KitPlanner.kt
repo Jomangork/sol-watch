@@ -55,6 +55,9 @@ data class KitSettings(
 
     fun count(id: String) = counts[id] ?: 0
 
+    /** Everything the player typed or counted is cleared (kits, crew, tonnages); the upkeep buffer is a setting and stays. */
+    fun cleared() = KitSettings(counts = emptyMap(), crew = 0, bufferDays = bufferDays)
+
     /** One short text: "standard=4,fission=2;crew;days;avail;loaded;mech" (empty parts for unset numbers). */
     fun encode(): String = counts.entries.joinToString(",") { "${it.key}=${it.value}" } + ";" + crew + ";" + bufferDays + ";" +
         (availableT?.toString() ?: "") + ";" + (loadedT?.toString() ?: "") + ";" + (mechanicalT?.toString() ?: "") + ";" + (organicT?.toString() ?: "")
