@@ -17,16 +17,18 @@ class CalendarBookTest {
     private fun key(e: CalendarEntry) = CalendarBook.keyOf(e)
 
     @Test
-    fun aFutureEntryIsShownAndStaysAfterItsTimePassesEvenWhenTheGameForgetsIt() {
+    fun aFutureEntryIsShownAndStaysADayAfterItsTimePassesEvenWhenTheGameForgetsIt() {
         val b = CalendarBook()
         val e = entry("research:a", 5.0)
         b.merge(listOf(e), 0, all)
         assertEquals(listOf(e), b.visible())
         // time passes, the game no longer lists it (the research finished)
         b.merge(emptyList(), 6 * hour, all)
-        assertEquals("still there, waiting to be dismissed", listOf(e), b.visible())
-        b.merge(emptyList(), 500 * hour, all)
-        assertEquals("a month later too", listOf(e), b.visible())
+        assertEquals("still there for a day after it passed", listOf(e), b.visible())
+        b.merge(emptyList(), 28 * hour, all)
+        assertEquals("a bit under a day after: still there", listOf(e), b.visible())
+        b.merge(emptyList(), 31 * hour, all)
+        assertTrue("more than a day after it passed: gone", b.visible().isEmpty())
     }
 
     @Test

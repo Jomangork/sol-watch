@@ -12,6 +12,8 @@ data class TimelineItem(
     val past: Boolean,
     /** "alert" (from the history) or "calendar" (from the calendar). */
     val source: String,
+    /** The calendar entry's book key, so a row can open its card; null for alerts and forecasts. */
+    val key: String? = null,
 )
 
 /**
@@ -39,7 +41,7 @@ object Timeline {
             .map { TimelineItem(it.realMs, it.title, it.text, it.topic, past = true, source = "alert") }
         val ahead = entries.asSequence()
             .filter { it.atMs > nowMs && it.atMs <= nowMs + windowMs }
-            .map { TimelineItem(it.atMs, it.title, it.sub, topicOf(it), past = false, source = "calendar") }
+            .map { TimelineItem(it.atMs, it.title, it.sub, topicOf(it), past = false, source = "calendar", key = CalendarBook.keyOf(it)) }
         val predicted = forecasts.asSequence()
             .filter { it.atMs > nowMs && it.atMs <= nowMs + windowMs }
             .map { TimelineItem(it.atMs, it.title, it.detail, it.topic, past = false, source = "forecast") }

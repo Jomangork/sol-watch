@@ -46,6 +46,47 @@ class SqliteStore(context: Context, name: String = "solwatch.db") :
 
     override fun countAlerts(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM alerts", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
+    private fun alertFromRow(c: android.database.Cursor): StoredAlert {
+        val priority = runCatching { Priority.valueOf(c.getString(3)) }.getOrDefault(Priority.NORMAL)
+        return StoredAlert(
+            c.getLong(0),
+            Alert(
+                kind = c.getString(2), priority = priority, title = c.getString(4), text = c.getString(5),
+                gameDay = if (c.isNull(6)) Double.NaN else c.getDouble(6), realMs = c.getLong(7),
+                key = c.getString(1), source = c.getString(8), topic = c.getString(9),
+            ),
+            c.getLong(10),
+        )
+    }
+
+    override fun alertsSinceExceptChat(sinceMs: Long, limit: Int): List<StoredAlert> {
+        val out = ArrayList<StoredAlert>()
+        readableDatabase.rawQuery(
+            "SELECT id, key, kind, priority, title, text, game_day, real_ms, source, topic, saved_ms FROM alerts " +
+                "WHERE real_ms >= ? AND LOWER(topic) != 'chat' ORDER BY real_ms DESC, id DESC LIMIT ?",
+            arrayOf(sinceMs.toString(), limit.toString()),
+        ).use { c -> while (c.moveToNext()) out += alertFromRow(c) }
+        return out
+    }
+
+    override fun countAlertsSince(sinceMs: Long, exceptKind: String?): Int =
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM alerts WHERE real_ms >= ?" + (if (exceptKind != null) " AND kind != ?" else ""),
+            if (exceptKind != null) arrayOf(sinceMs.toString(), exceptKind) else arrayOf(sinceMs.toString()),
+        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    override fun <T> inTransaction(block: () -> T): T {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val r = block()
+            db.setTransactionSuccessful()
+            return r
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     override fun pruneOlderThan(cutoffMs: Long): Int = writableDatabase.delete("alerts", "saved_ms < ?", arrayOf(cutoffMs.toString()))
 
     /** The filter runs in SQL (LIKE is case-insensitive for letters; % and _ typed by the user are matched literally). */
@@ -68,18 +109,7 @@ class SqliteStore(context: Context, name: String = "solwatch.db") :
                 (if (where.isEmpty()) "" else " WHERE " + where.joinToString(" AND ")) + " ORDER BY real_ms DESC, id DESC LIMIT ?",
             args.toTypedArray(),
         ).use { c ->
-            while (c.moveToNext()) {
-                val priority = runCatching { Priority.valueOf(c.getString(3)) }.getOrDefault(Priority.NORMAL)
-                out += StoredAlert(
-                    c.getLong(0),
-                    Alert(
-                        kind = c.getString(2), priority = priority, title = c.getString(4), text = c.getString(5),
-                        gameDay = if (c.isNull(6)) Double.NaN else c.getDouble(6), realMs = c.getLong(7),
-                        key = c.getString(1), source = c.getString(8), topic = c.getString(9),
-                    ),
-                    c.getLong(10),
-                )
-            }
+            while (c.moveToNext()) out += alertFromRow(c)
         }
         return out
     }

@@ -40,6 +40,7 @@ class ChatCombatRunnerTest {
                 "/reference/military" -> world.military
                     ?: ok("""{"military":{"cruiser":{"id":"cruiser","name":"Cruiser","role":"combat"},"mining_ship":{"id":"mining_ship","role":"civilian"}}}""", etag = "\"m1\"")
                 "/reference/places" -> ok("""{"places":[{"id":"ganymede/b","name":"Ganymede base","bodyId":"ganymede"},{"id":"luna/a","name":"Luna A","bodyId":"moon"}]}""", etag = "\"p1\"")
+                "/discoveries" -> ok("""{"hostileTo":[]}""", etag = "\"d1\"")
                 "/fleets/map" -> ok(world.fleetMap)
                 "/fleets" -> ok(world.fleets)
                 else -> null
@@ -94,7 +95,7 @@ class ChatCombatRunnerTest {
         val first = s.runner.step(mapSet)
         assertEquals(listOf("incoming_fleet"), first.alerts.map { it.kind })
         assertTrue(first.alerts[0].text, first.alerts[0].text.contains("Company #51 is sending 2 Cruiser from callisto/b to our Ganymede base"))
-        assertEquals(setOf("/clock", "/me", "/alliance", "/fleets", "/companies", "/reference/military", "/reference/places", "/company", "/fleets/map"), s.paths().toSet())
+        assertEquals(setOf("/clock", "/me", "/alliance", "/discoveries", "/fleets", "/companies", "/reference/military", "/reference/places", "/company", "/fleets/map"), s.paths().toSet())
         val before = s.paths().size
         s.advance(31_000)
         val second = s.runner.step(mapSet)

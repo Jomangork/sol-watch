@@ -58,15 +58,15 @@ data class PowerState(
 
 /**
  * Power alerts from the `/industry` read the app already makes (no extra download). Pure logic. Kinds:
- *  - `power_short`: a place's `share` (assumed: the fraction of the power it needs that it gets) fell below 1, and again
- *    at each worse step (90, 75, 50, 25%);
+ *  - `power_short`: a place's `share` (the fraction of the power it needs that it gets) is below 1 (announced the first time it
+ *    is seen so, even at the first look), and again at each worse step (90, 75, 50, 25%);
  *  - `power_life_short`: its `lifeShare` fell below 1 (crew at risk);
  *  - `power_fuel` / `power_fuel_soon`: fission fuel (0.01 t a level a game day) or fusion fuel (0.05 t) at a place
  *    runs out, at 72, 48, 24, 12, 4, 1 real hours at full burn plus any other use of the stock (the first two Gentle, the
  *    rest Loud). Fusion fuel is skipped where other sites already use the stock: the Industry stock alerts cover it;
  *  (A finished plant level is NOT announced here: the construction list already gives "Construction finished" for it, seen live
  *  on 2026-11-19 and 20 for dozens of fission plant levels; a second alert would only double up.)
- * Rules: the first look records and says nothing; nothing fires twice; a recovery or a refill starts the warnings again;
+ * Rules: the first look records fuel and says nothing about it, but announces places already short; nothing fires twice; a recovery or a refill starts the warnings again;
  * saved state survives a restart. UNVERIFIED against a real shortage: the meaning of `share`/`lifeShare` and the burn
  * rates are from the advisor project's notes (the game's rules start around game day 12411).
  */
@@ -75,6 +75,9 @@ class PowerWatcher(private val marksHours: List<Int> = CountdownWatcher.DEFAULT_
     private val shortStep = LinkedHashMap<String, Int>()
     private val lifeShort = LinkedHashMap<String, Boolean>()
     private val fuelMark = LinkedHashMap<String, Int>()
+    /** "s:place" / "l:place" once a shortfall there has been announced; cleared on recovery. Lets a place that was already short
+     *  at the first look (or before an update that added this) be announced once instead of staying silent. */
+    private val told = LinkedHashSet<String>()
 
     fun update(s: PowerState, placeNames: Map<String, String>, clock: GameClock?, nowMs: Long): List<Alert> {
         if (clock == null) return emptyList()
@@ -83,34 +86,42 @@ class PowerWatcher(private val marksHours: List<Int> = CountdownWatcher.DEFAULT_
         val out = ArrayList<Alert>()
         fun name(id: String) = placeNames[id] ?: id.replace('_', ' ').replace('/', ' ').trim().replaceFirstChar { it.uppercase() }
 
-        // shortfall and life support
+        // shortfall and life support: announce a place the first time it is seen short (even at the first look), then each worse step
         val seen = HashSet<String>()
         for (pl in s.places) {
             seen += pl.placeId
             val step = STEPS.indexOfLast { pl.share < it - EPS }
             val before = shortStep[pl.placeId]
             shortStep[pl.placeId] = step
-            if (!first && before != null && step > before) {
-                val pct = Math.round(pl.share * 100).toInt()
-                out += Alert(
-                    "power_short", Priority.NORMAL, "Power short at ${name(pl.placeId)}",
-                    "${name(pl.placeId)} gets only $pct% of the power it needs. Production there may slow.",
-                    gameDay, nowMs, "pshort:${pl.placeId}:$step", "/industry", "Power",
-                )
-            }
+            val sKey = "s:${pl.placeId}"
+            if (step >= 0) {
+                if (sKey !in told || (before != null && step > before)) {
+                    told += sKey
+                    val pct = Math.round(pl.share * 100).toInt()
+                    out += Alert(
+                        "power_short", Priority.NORMAL, "Power short at ${name(pl.placeId)}",
+                        "${name(pl.placeId)} gets only $pct% of the power it needs. Production there may slow.",
+                        gameDay, nowMs, "pshort:${pl.placeId}:$step", "/industry", "Power",
+                    )
+                }
+            } else told -= sKey
             val lifeNow = pl.lifeShare < 1.0 - EPS
-            val lifeBefore = lifeShort[pl.placeId]
             lifeShort[pl.placeId] = lifeNow
-            if (!first && lifeBefore == false && lifeNow) {
-                val pct = Math.round(pl.lifeShare * 100).toInt()
-                out += Alert(
-                    "power_life_short", Priority.URGENT, "Life support short at ${name(pl.placeId)}",
-                    "Life support at ${name(pl.placeId)} gets only $pct% of its power. The crew there is at risk.",
-                    gameDay, nowMs, "plife:${pl.placeId}:${nowMs / 3_600_000L}", "/industry", "Power",
-                )
-            }
+            val lKey = "l:${pl.placeId}"
+            if (lifeNow) {
+                if (lKey !in told) {
+                    told += lKey
+                    val pct = Math.round(pl.lifeShare * 100).toInt()
+                    out += Alert(
+                        "power_life_short", Priority.URGENT, "Life support short at ${name(pl.placeId)}",
+                        "Life support at ${name(pl.placeId)} gets only $pct% of its power. The crew there is at risk.",
+                        gameDay, nowMs, "plife:${pl.placeId}:${nowMs / 3_600_000L}", "/industry", "Power",
+                    )
+                }
+            } else told -= lKey
         }
         shortStep.keys.retainAll(seen); lifeShort.keys.retainAll(seen)
+        told.retainAll { it.substringAfter(':') in seen }
 
         // fuel
         val byPlace = s.plants.filter { it.level > 0 }.groupBy { it.placeId }
@@ -162,6 +173,7 @@ class PowerWatcher(private val marksHours: List<Int> = CountdownWatcher.DEFAULT_
         .put("short", JSONObject().also { j -> shortStep.forEach { (k, v) -> j.put(k, v) } })
         .put("life", JSONObject().also { j -> lifeShort.forEach { (k, v) -> j.put(k, v) } })
         .put("fuel", JSONObject().also { j -> fuelMark.forEach { (k, v) -> j.put(k, v) } })
+        .put("told", org.json.JSONArray(told.toList()))
         .toString()
 
     private fun spoken(hours: Double, mark: Int): String {
@@ -192,8 +204,9 @@ class PowerWatcher(private val marksHours: List<Int> = CountdownWatcher.DEFAULT_
                 o.getJSONObject("short").let { j -> for (k in j.keys()) w.shortStep[k] = j.getInt(k) }
                 o.getJSONObject("life").let { j -> for (k in j.keys()) w.lifeShort[k] = j.getBoolean(k) }
                 o.getJSONObject("fuel").let { j -> for (k in j.keys()) w.fuelMark[k] = j.getInt(k) }
+                o.optJSONArray("told")?.let { a -> for (i in 0 until a.length()) w.told += a.getString(i) }
                 w.seeded = o.optBoolean("seeded")
-            }.onFailure { w.shortStep.clear(); w.lifeShort.clear(); w.fuelMark.clear(); w.seeded = false }
+            }.onFailure { w.shortStep.clear(); w.lifeShort.clear(); w.fuelMark.clear(); w.told.clear(); w.seeded = false }
         }
     }
 }

@@ -31,6 +31,9 @@ enum class Check(
     FACTIONS("Deals, ballot and ship broker", "/factions", 5.0, true, tier = 2),
     ACCOUNT("Daily gift", "/account", 0.4, false, tier = 2),
     RULES("Game version", "/reference", 1.5, true, tier = 2),
+    /** About 18 KiB gzipped and growing; 304 when no badge was earned. */
+    RECORDS("Badges and firsts", "/records", 18.0, true, tier = 2),
+    NEWS("Solar News about us", "/news", 1.2, true, tier = 2),
 }
 
 /** Seconds per check; a missing entry means Off. */
@@ -47,15 +50,15 @@ object Presets {
     private val table: Map<Preset, Map<Check, Int>> = mapOf(
         Preset.BALANCED to mapOf(
             Check.FLEETS_MAP to 30, Check.FLEETS to 60, Check.CHAT to 30, Check.RESEARCH to 60, Check.DEFENSE to 120,
-            Check.CRAFT to 600, Check.COMPANY to 300, Check.INDUSTRY to 300, Check.ME to 600, Check.CALENDAR to 3600, Check.CONTRACTS to 600, Check.FACTIONS to 600, Check.ACCOUNT to 1800, Check.RULES to 3600, // Industry 5 min on Wi-Fi to start (the owner, 2026-11-19)
+            Check.CRAFT to 600, Check.COMPANY to 300, Check.INDUSTRY to 300, Check.ME to 600, Check.CALENDAR to 3600, Check.CONTRACTS to 600, Check.FACTIONS to 600, Check.ACCOUNT to 1800, Check.RULES to 3600, Check.RECORDS to 1800, Check.NEWS to 600, // Industry 5 min on Wi-Fi to start (the owner, 2026-11-19)
         ),
         Preset.SAVER to mapOf(
             Check.FLEETS_MAP to 120, Check.FLEETS to 120, Check.CHAT to 300, Check.RESEARCH to 300, Check.DEFENSE to 300,
-            Check.CRAFT to 1800, Check.COMPANY to 900, Check.INDUSTRY to 3600, Check.ME to 1800, Check.CALENDAR to 21_600, Check.CONTRACTS to 1800, Check.FACTIONS to 1800, Check.ACCOUNT to 3600, Check.RULES to 21_600,
+            Check.CRAFT to 1800, Check.COMPANY to 900, Check.INDUSTRY to 3600, Check.ME to 1800, Check.CALENDAR to 21_600, Check.CONTRACTS to 1800, Check.FACTIONS to 1800, Check.ACCOUNT to 3600, Check.RULES to 21_600, Check.RECORDS to 3600, Check.NEWS to 1800,
         ),
         Preset.FAST to mapOf(
             Check.FLEETS_MAP to 15, Check.FLEETS to 30, Check.CHAT to 15, Check.RESEARCH to 30, Check.DEFENSE to 60,
-            Check.CRAFT to 300, Check.COMPANY to 120, Check.INDUSTRY to 300, Check.ME to 120, Check.CALENDAR to 900, Check.CONTRACTS to 300, Check.FACTIONS to 300, Check.ACCOUNT to 900, Check.RULES to 1800,
+            Check.CRAFT to 300, Check.COMPANY to 120, Check.INDUSTRY to 300, Check.ME to 120, Check.CALENDAR to 900, Check.CONTRACTS to 300, Check.FACTIONS to 300, Check.ACCOUNT to 900, Check.RULES to 1800, Check.RECORDS to 900, Check.NEWS to 300,
         ),
     )
 

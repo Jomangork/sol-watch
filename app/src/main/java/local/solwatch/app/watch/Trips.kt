@@ -111,7 +111,7 @@ class TripWatcher(private val fleet: Boolean, private val soonMinutes: Int = 30)
                     alert("fleet_left", "Our fleet left ${t.fromName} for ${t.toName}", "${t.label}.${left(t.arriveDay)}", "fleet:${t.key}:left")
                 else alert("elevator_booked", "Elevator cargo booked", "${t.label}.${left(t.arriveDay).replace("Lands", "Arrives")}", "elevator:${t.key}:booked")
             } else if (fleet && (old.to != t.toName || changed(old.arrive, t.arriveDay))) {
-                out += alert("fleet_rerouted", "Our fleet now heads for ${t.toName}", "${t.label}, bound for ${old.to}.${left(t.arriveDay)}", "fleet:${t.key}:to:${t.toName}:${t.arriveDay?.toLong()}")
+                out += alert("fleet_rerouted", "Our fleet now heads for ${t.toName}", "${t.label}. It was heading for ${old.to}.${left(t.arriveDay)}", "fleet:${t.key}:to:${t.toName}:${t.arriveDay?.toLong()}")
                 soonDue = msLeft != null && msLeft > soonMs
                 soonSent = false
             } else if (!fleet && changed(old.arrive, t.arriveDay)) {

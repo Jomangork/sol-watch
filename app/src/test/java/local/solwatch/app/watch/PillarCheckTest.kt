@@ -70,6 +70,20 @@ class PillarCheckTest {
     }
 
     @Test
+    fun onceTheRulesAreLiveTheGamesOwnShareDecidesNotTheAppsSum() {
+        // plants make 100 MW, ten mines draw 20 MW... and with 10 times the mines the app's sum says short
+        val busy = industry().replace(""""goodId":"iron","level":1""", """"goodId":"iron","level":60""")
+        assertEquals(PillarState.BAD, by(PillarCheck.check("x/a", busy, flows, company()), "power").state) // before the rules: the sum
+        val live = busy.replace(""""power":{""", """"power":{"rulesDay":null,""")
+        val ok = by(PillarCheck.check("x/a", live, flows, company()), "power")
+        assertEquals(PillarState.STOCKED, ok.state) // not BAD: the game says the place gets all it needs (STOCKED = fuel held, not made here)
+        assertTrue(ok.detail, ok.detail.contains("app's own sum"))
+        val short = by(PillarCheck.check("x/a", live.replace(""""share":1.0""", """"share":0.4"""), flows, company()), "power")
+        assertEquals(PillarState.BAD, short.state)
+        assertTrue(short.headline, short.headline.contains("40%") && short.headline.contains("game's own figure"))
+    }
+
+    @Test
     fun sitesWithNoPlantIsBadAndNothingThereIsNotNeeded() {
         assertEquals(PillarState.BAD, by(PillarCheck.check("x/a", industry(plants = false), flows, company()), "power").state)
         assertEquals(PillarState.NONE, by(PillarCheck.check("x/a", industry(plants = false, sites = false), flows, company()), "power").state)

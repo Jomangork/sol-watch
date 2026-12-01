@@ -104,7 +104,7 @@ class SolWidget : AppWidgetProvider() {
             val settings = Graph.widget
             val dayAgo = now - 24 * 3_600_000L
             val alertsToday = runCatching {
-                Graph.store(context).recentAlerts(400).map { it.alert }.filter { it.realMs >= dayAgo && !it.topic.equals("Chat", ignoreCase = true) }
+                Graph.store(context).alertsSinceExceptChat(dayAgo).map { it.alert }
             }.getOrDefault(emptyList())
 
             val layout = when (size) { Size.ONE_ROW -> R.layout.widget_compact; Size.MEDIUM -> R.layout.widget_sol; Size.LARGE, Size.LARGE_LITE -> R.layout.widget_large; Size.XL -> R.layout.widget_xl }

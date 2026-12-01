@@ -22,6 +22,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,6 +56,7 @@ fun KeyGuideCard() {
 @Composable
 fun KeyCard(keySaved: Boolean, onKeySaved: (Boolean) -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val keys = remember { KeyFile(context) }
     var keyInput by remember { mutableStateOf("") }
     var keyMessage by remember { mutableStateOf<String?>(null) }
@@ -72,18 +76,20 @@ fun KeyCard(keySaved: Boolean, onKeySaved: (Boolean) -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 val problem = keys.save(keyInput)
-                if (problem == null) { local.solwatch.app.data.RejectedKeyMemory.persistent(context).forget(); keyInput = ""; onKeySaved(true); keyMessage = null; checkResult = null } else keyMessage = problem
+                if (problem == null) { Graph.keyChanged(context); keyInput = ""; onKeySaved(true); keyMessage = null; checkResult = null } else keyMessage = problem
             }) { Text("Save key") }
-            if (keySaved) OutlinedButton(onClick = { keys.clear(); local.solwatch.app.data.RejectedKeyMemory.persistent(context).forget(); onKeySaved(false); checkResult = null }) { Text("Remove key") }
+            if (keySaved) OutlinedButton(onClick = { keys.clear(); Graph.keyChanged(context); onKeySaved(false); checkResult = null }) { Text("Remove key") }
         }
         if (keySaved) {
             OutlinedButton(enabled = !checking, onClick = {
                 checking = true; checkResult = null
                 val app = context.applicationContext
-                Thread {
-                    val text = runCatching { local.solwatch.app.service.KeyChecker.check(app) }.getOrDefault("The check failed. Try again.")
+                scope.launch {
+                    val text = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { local.solwatch.app.service.KeyChecker.check(app) }.getOrDefault("The check failed. Try again.")
+                    }
                     checkResult = text; checking = false
-                }.start()
+                }
             }) { Text(if (checking) "Checking..." else "Check my key") }
             Text("One small read of the game's index. It says which parts of the game this key can read.")
             checkResult?.let { Text(it) }

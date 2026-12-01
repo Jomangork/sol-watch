@@ -20,16 +20,7 @@ object LogoFetcher {
 
     fun fetch(context: Context): Outcome {
         val keys = KeyFile(context)
-        val api = SolApi(
-            baseUrl = "https://solthegame.com/api/v1",
-            keyProvider = { keys.read() },
-            transport = HttpTransport(),
-            cache = MemoryEtagCache(),
-            limiter = RateLimiter(MonotonicTime),
-            time = MonotonicTime,
-            userAgent = "SolWatch-remake",
-            rejected = local.solwatch.app.data.RejectedKeyMemory.persistent(context),
-        )
+        val api = Graph.api(context)
         fun body(path: String): Pair<String?, String?> = when (val r = api.get(path)) {
             is ApiResult.Ok -> r.body to null
             is ApiResult.NotModified -> r.body to null

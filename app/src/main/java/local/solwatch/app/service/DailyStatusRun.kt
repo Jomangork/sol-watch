@@ -15,7 +15,7 @@ object DailyStatusRun {
             val now = System.currentTimeMillis()
             val last = store.loadState(STATE)?.toLongOrNull() ?: 0L
             if (!DailyStatus.isDue(settings, now, last)) return
-            val count = store.recentAlerts(Int.MAX_VALUE).count { it.alert.kind != "daily_status" && it.alert.realMs >= now - 24 * 3_600_000L }
+            val count = store.countAlertsSince(now - 24 * 3_600_000L, exceptKind = "daily_status")
             val status = Graph.status.value
             val text = DailyStatus.text(count, status?.lastStepWallMs?.takeIf { it > 0 }, status?.stoppedBecause, now)
             store.saveState(STATE, now.toString())

@@ -43,16 +43,7 @@ object PlansLoader {
     private fun newApi(context: Context): SolApi? {
         val keys = KeyFile(context)
         if (keys.read() == null) return null
-        return SolApi(
-            baseUrl = "https://solthegame.com/api/v1",
-            keyProvider = { keys.read() },
-            transport = HttpTransport(),
-            cache = MemoryEtagCache(),
-            limiter = RateLimiter(MonotonicTime),
-            time = MonotonicTime,
-            userAgent = "SolWatch-remake",
-            rejected = RejectedKeyMemory.persistent(context),
-        )
+        return Graph.api(context)
     }
 
     /** A read that gives the body or plain words saying why not. */

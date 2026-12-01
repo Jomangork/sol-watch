@@ -121,9 +121,9 @@ class SchedulerTest {
         val f = Presets.estimate(Presets.set(Preset.FAST))
         val b = Presets.estimate(Presets.set(Preset.BALANCED))
         val sv = Presets.estimate(Presets.set(Preset.SAVER))
-        assertEquals(7.3, b.readsPerMinute, 0.1) // Industry joined at 5 min on Wi-Fi; contracts and factions at 10 min
-        assertEquals(1.82, sv.readsPerMinute, 0.05) // with contracts and factions every 30 min
-        assertEquals(14.9, f.readsPerMinute, 0.2) // with contracts and factions every 5 min
+        assertEquals(7.5, b.readsPerMinute, 0.1) // Industry joined at 5 min on Wi-Fi; contracts and factions at 10 min; records 30 min and news 10 min
+        assertEquals(1.87, sv.readsPerMinute, 0.05) // with contracts and factions every 30 min; records every hour and news every 30 min
+        assertEquals(15.2, f.readsPerMinute, 0.2) // with contracts and factions every 5 min; records every 15 min and news every 5 min
         assertTrue(sv.quietMibPerDay < b.quietMibPerDay && b.quietMibPerDay < f.quietMibPerDay)
         for (e in listOf(f, b, sv)) assertTrue(e.quietMibPerDay <= e.busyMibPerDay)
         println("estimate MiB/day quiet/busy: saver ${sv.quietMibPerDay}/${sv.busyMibPerDay} balanced ${b.quietMibPerDay}/${b.busyMibPerDay} fast ${f.quietMibPerDay}/${f.busyMibPerDay}")

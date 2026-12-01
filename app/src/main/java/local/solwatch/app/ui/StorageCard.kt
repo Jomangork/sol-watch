@@ -12,11 +12,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import local.solwatch.app.service.Graph
 import local.solwatch.app.watch.StorageUse
@@ -26,6 +28,7 @@ import java.io.File
 @Composable
 fun StorageCard() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
     var usage by remember { mutableStateOf<StorageUse.Usage?>(null) }
     var confirm by remember { mutableStateOf<String?>(null) } // "history" or "reports"
@@ -67,13 +70,15 @@ fun StorageCard() {
                 TextButton(onClick = {
                     val app = context.applicationContext
                     confirm = null
-                    Thread {
-                        runCatching {
-                            if (what == "history") Graph.store(app).pruneOlderThan(System.currentTimeMillis() + 1)
-                            else StorageUse.deleteReports(File(app.filesDir, "reports"))
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                if (what == "history") Graph.store(app).pruneOlderThan(System.currentTimeMillis() + 1)
+                                else StorageUse.deleteReports(File(app.filesDir, "reports"))
+                            }
                         }
                         refresh++
-                    }.start()
+                    }
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },

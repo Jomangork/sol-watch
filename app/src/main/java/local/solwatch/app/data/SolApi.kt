@@ -167,6 +167,16 @@ class SolApi(
 
     fun statsSnapshot(): Map<String, PathStats> = HashMap(stats)
 
+    /** Starts the per-path counts again (the watcher does this when it starts, so the report's counts are "this run"). */
+    fun resetStats() = stats.clear()
+
+    /** Forgets a rate-limit pause or "bad keys" lockout, for when the user saves or removes a key (a new key starts clean). */
+    fun resetPauses() {
+        pausedUntilMs = 0L
+        lockoutsInRow = 0
+        lockoutKey = null
+    }
+
     private fun count(key: String, wireBytes: Int, notModified: Boolean) {
         stats.merge(key, PathStats(1, if (notModified) 1 else 0, wireBytes.toLong())) { a, b ->
             PathStats(a.reads + b.reads, a.notModified + b.notModified, a.wireBytes + b.wireBytes)

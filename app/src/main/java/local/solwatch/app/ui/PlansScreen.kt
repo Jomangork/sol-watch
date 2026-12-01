@@ -198,19 +198,32 @@ fun PlansScreen(padding: PaddingValues) {
     val tree = remember(data, src) {
         data?.let { PlotPicker.build(it.places, it.bodies, it.factions, it.myId, it.friends, src, it.presence) } ?: emptyList()
     }
-    val chosen: Plot? = remember(data, chosenId) {
+    // the whole plot list is built once per read of the game, and both the chosen plot and its path come from it
+    val allPlots = remember(data) {
+        data?.let { PlotPicker.build(it.places, it.bodies, it.factions, it.myId, it.friends, PlotSource.ALL, it.presence) } ?: emptyList()
+    }
+    val chosen: Plot? = remember(allPlots, chosenId) {
         val id = chosenId
-        if (data == null || id == null) null
-        else PlotPicker.build(data.places, data.bodies, data.factions, data.myId, data.friends, PlotSource.ALL, data.presence)
-            .flatMap { s -> s.bodies.flatMap { it.plots } }.firstOrNull { it.id == id }
+        if (id == null) null else allPlots.flatMap { s -> s.bodies.flatMap { it.plots } }.firstOrNull { it.id == id }
     }
     val phases = remember(data, chosenId) { if (chosenId == null) PlanModel.DEFAULT else PlanModel.build(data?.recipes, data?.places, chosenId!!) }
-    val chosenPath: String? = remember(data, chosenId) {
+    val chosenPath: String? = remember(allPlots, chosenId) {
         val id = chosenId
-        if (data == null || id == null) null
-        else PlotPicker.build(data.places, data.bodies, data.factions, data.myId, data.friends, PlotSource.ALL, data.presence)
-            .firstNotNullOfOrNull { s -> s.bodies.firstOrNull { b -> b.plots.any { it.id == id } }?.let { "${s.name} > ${it.name}" } }
+        if (id == null) null
+        else allPlots.firstNotNullOfOrNull { s -> s.bodies.firstOrNull { b -> b.plots.any { it.id == id } }?.let { "${s.name} > ${it.name}" } }
     }
+
+    // parsed and worked out once per read / choice, not on every redraw (scrolling, opening a phase)
+    val okReads = (placeResult as? PlansLoader.PlaceResult.Ok)?.reads
+    val computed = remember(chosen, okReads, kit, phases) {
+        if (chosen == null || okReads == null) null
+        else {
+            val rep = PillarCheck.check(chosen.id, okReads.industry, okReads.flows, okReads.company)
+            val f = PlanFacts.parse(chosen.id, chosen.holder == Holder.OURS, okReads.industry, okReads.company, rep, okReads.flows, kit)
+            Triple(rep, f, PlanModel.evaluate(f, phases))
+        }
+    }
+    val kitMasses = remember(data) { KitPlanner.masses(data?.goods) }
 
     TopList(padding) {
         item { Text("Plans", style = MaterialTheme.typography.headlineMedium) }
@@ -251,17 +264,14 @@ fun PlansScreen(padding: PaddingValues) {
                 }
             }
         }
-        val okReads = (placeResult as? PlansLoader.PlaceResult.Ok)?.reads
-        if (chosen != null && okReads != null) {
-            val report = PillarCheck.check(chosen.id, okReads.industry, okReads.flows, okReads.company)
-            val facts = PlanFacts.parse(chosen.id, chosen.holder == Holder.OURS, okReads.industry, okReads.company, report, okReads.flows, kit)
+        if (chosen != null && okReads != null && computed != null) {
+            val (report, facts, results) = computed
             item(key = "kit") {
                 KitPlannerCard(
-                    settings = kit, open = kitOpen, masses = KitPlanner.masses(data?.goods), upkeepPerLevel = facts.upkeepPerLevel,
+                    settings = kit, open = kitOpen, masses = kitMasses, upkeepPerLevel = facts.upkeepPerLevel,
                     hasSites = facts.sites.isNotEmpty(), onOpen = { saveKitOpen(it) }, onChange = { saveKit(it); packTick++ },
                 )
             }
-            val results = PlanModel.evaluate(facts, phases)
             item(key = "plan_title") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Plan", style = MaterialTheme.typography.titleLarge)

@@ -74,17 +74,8 @@ class WatchService : Service() {
 
     private fun loop() {
         val store = Graph.store(applicationContext)
-        val keys = KeyFile(applicationContext)
-        val api = SolApi(
-            baseUrl = "https://solthegame.com/api/v1",
-            keyProvider = { keys.read() },
-            transport = HttpTransport(),
-            cache = PersistentEtagCache(store),
-            limiter = RateLimiter(MonotonicTime),
-            time = MonotonicTime,
-            userAgent = "SolWatch-remake",
-            rejected = local.solwatch.app.data.RejectedKeyMemory.persistent(applicationContext),
-        )
+        val api = Graph.api(applicationContext)
+        api.resetStats() // the report counts "this run"
         Graph.startedAtMs = System.currentTimeMillis()
         Graph.statsProvider = { api.statsSnapshot() }
         Graph.events.add(System.currentTimeMillis(), "watching started")
@@ -118,6 +109,8 @@ class WatchService : Service() {
             runner.onLogos = { Graph.setOtherLogos(applicationContext, it) }
             runner.onAllianceName = { name -> if (Graph.allianceName.value != name) Graph.setAllianceName(applicationContext, name) }
             Graph.seenProvider = { runner.seenShapes() }
+            val evidence = Graph.evidenceFile ?: local.solwatch.app.watch.EvidenceFile(java.io.File(filesDir, "battle_evidence.txt")).also { Graph.evidenceFile = it }
+            runner.onEvidence = { evidence.append(it) }
             ApiSpecHook.tick(applicationContext) // dev build only: notices a change in the game's API description
             while (true) runner.external.add(Graph.externalAlerts.poll() ?: break) // e.g. a new app version
             notifier.quiet = Graph.quiet

@@ -125,6 +125,9 @@ object CombatParse {
         return Alliance(ids, names, (o.optJSONArray("hostileMarks")?.length() ?: 0) > 0, allianceName)
     }
 
+    /** `/discoveries`: true when we are marked hostile to any alliance (`hostileTo`, while the marks run). */
+    fun markedHostile(body: String): Boolean = (JSONObject(body).optJSONArray("hostileTo")?.length() ?: 0) > 0
+
     /** `/companies`: every company's number and name, so a fleet from a company that never spoke in chat still shows by name. */
     fun companyNames(body: String): Map<Long, String> {
         val arr = JSONObject(body).optJSONArray("companies") ?: return emptyMap()

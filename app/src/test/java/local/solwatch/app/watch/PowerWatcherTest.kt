@@ -27,8 +27,21 @@ class PowerWatcherTest {
     private fun run(w: PowerWatcher, s: PowerState) = w.update(s, names, clock, nowMs())
 
     @Test
-    fun theFirstLookSaysNothingEvenWhenShort() {
-        assertTrue(run(PowerWatcher(), state(share = 0.5, life = 0.5, fuelT = 1.0)).isEmpty())
+    fun theFirstLookAnnouncesAShortPlaceOnceButStaysSilentOnFuel() {
+        val w = PowerWatcher()
+        val first = run(w, state(share = 0.5, life = 0.5, fuelT = 1.0))
+        assertEquals(setOf("power_short", "power_life_short"), first.map { it.kind }.toSet())
+        assertTrue(run(w, state(share = 0.5, life = 0.5, fuelT = 1.0)).none { it.kind == "power_short" || it.kind == "power_life_short" })
+        run(w, state()) // recovered
+        assertEquals(1, run(w, state(share = 0.95)).count { it.kind == "power_short" })
+    }
+
+    @Test
+    fun aSavedStateFromBeforeTheUpdateAnnouncesPlacesAlreadyShortOnce() {
+        val json = """{"seeded":true,"short":{"callisto/a":4},"life":{"callisto/a":false},"fuel":{}}"""
+        val w = PowerWatcher.restore(json)
+        assertEquals(1, run(w, state(share = 0.2)).count { it.kind == "power_short" })
+        assertTrue(run(w, state(share = 0.2)).isEmpty())
     }
 
     @Test
@@ -114,7 +127,9 @@ class PowerWatcherTest {
         run(w, state())
         val back = PowerWatcher.restore(w.snapshotJson())
         assertEquals("power_short", run(back, state(share = 0.5)).single().kind)
-        assertTrue(run(PowerWatcher.restore("garbage"), state(share = 0.5)).isEmpty())
+        val told = PowerWatcher.restore(back.snapshotJson())
+        assertTrue(run(told, state(share = 0.5)).isEmpty()) // already told: quiet after a restart
+        assertEquals(1, run(PowerWatcher.restore("garbage"), state(share = 0.5)).size) // fresh start: a short place is announced
         assertTrue(PowerWatcher().update(state(), names, null, 0L).isEmpty())
     }
 

@@ -87,7 +87,8 @@ class KeyFile(private val dir: File, private val cipher: KeyCipher?) {
                 val bytes = fromHex(enc.readText().trim())
                 String(cipher!!.decrypt(bytes), Charsets.UTF_8).trim().takeIf { it.isNotEmpty() }
             }.getOrNull()
-            cachedStamp = stamp; cachedKey = key
+            // only a key that decrypted is remembered: a failure (for example the Keystore not ready yet just after boot) is tried again next time
+            if (key != null) { cachedStamp = stamp; cachedKey = key }
             return key
         }
         val plain = runCatching { plainFile.readText().trim().takeIf { it.isNotEmpty() } }.getOrNull() ?: return null

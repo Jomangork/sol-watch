@@ -34,6 +34,7 @@ object ReportCollector {
             events = Graph.events.lines(),
             connectionLines = Graph.events.connectionLines(),
             seenLines = runCatching { Graph.seenProvider?.invoke() }.getOrNull().orEmpty(),
+            evidenceLines = (Graph.evidenceFile ?: local.solwatch.app.watch.EvidenceFile(java.io.File(context.filesDir, "battle_evidence.txt"))).lines(),
             keyPresent = keys.exists(),
             quiet = Graph.quiet,
             powerLines = local.solwatch.app.watch.PowerText.lines(Graph.powerLog, Graph.screenWindows, System.currentTimeMillis(), Graph.batteryNote),

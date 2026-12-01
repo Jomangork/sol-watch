@@ -131,12 +131,14 @@ object PillarCheck {
         }
         val fuelMissing = (fissionLevels > 0 && !makesFuel(0.01 * fissionLevels, "nuclear_fuel")) ||
             (fusionLevels > 0 && !makesFuel(0.05 * fusionLevels, "he3", "helium_3"))
-        // the game's own share stays 1 until power.rulesDay, so a plant that makes less than the sites draw is judged by the app's own sum
+        // Before power.rulesDay the game's own share stays 1, so a plant that makes less than the sites draw is judged by the app's own sum.
+        // Once the rules are live (rulesDay null, seen 2026-11-29) the game's share is the truth: it counts batteries and solar, which the sum does not.
+        val live = p.has("rulesDay") && p.isNull("rulesDay")
         val people = company?.optJSONArray("sustainment")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty().firstOrNull { it.optString("placeId") == place }?.optDouble("crew", 0.0) ?: 0.0
         val kids = company?.optJSONObject("people")?.optJSONObject(place)?.let { it.optDouble("children", 0.0) + it.optDouble("settlers", 0.0) } ?: 0.0
         val card = PowerRules.powerCard(plants, siteRows, people + kids)
         val building = plants.mapNotNull { it.optInt("buildingLevel", 0).takeIf { b -> b > 0 } }.maxOrNull()
-        val short = card.net < -0.005 && card.made > 0
+        val short = !live && card.net < -0.005 && card.made > 0
         val state = when {
             life < 0.999 -> PillarState.BAD
             share < 0.999 -> PillarState.BAD
@@ -149,13 +151,15 @@ object PillarCheck {
         }
         val head = when {
             life < 0.999 -> "Life support gets only ${pct(life)} of its power."
-            share < 0.999 -> "Gets only ${pct(share)} of the power it needs."
+            share < 0.999 -> "Gets only ${pct(share)} of the power it needs." + (if (live) " (the game's own figure)" else "")
             short -> "Short ${String.format(Locale.ROOT, "%.1f", -card.net)} MW: the plants make ${String.format(Locale.ROOT, "%.0f", card.made)} MW and the sites and people draw ${String.format(Locale.ROOT, "%.1f", card.drawn)} MW (the app's sum)." +
                 (if (building != null) " Plant level $building is being built." else "")
             state == PillarState.STOCKED -> "Covered, on fuel held here (not made here)."
             else -> "Covered."
         }
-        return Pillar("power", name, state, head, listOf(if (kinds.isEmpty()) "No plants listed." else "Plants: $kinds.", fuelNote).filter { it.isNotEmpty() }.joinToString(" "))
+        val sumNote = if (live && (share < 0.999 || card.net < -0.005) && card.made + card.drawn > 0)
+            "The app's own sum: plants make ${String.format(Locale.ROOT, "%.0f", card.made)} MW, sites and people draw ${String.format(Locale.ROOT, "%.1f", card.drawn)} MW (batteries and solar not counted)." else ""
+        return Pillar("power", name, state, head, listOf(if (kinds.isEmpty()) "No plants listed." else "Plants: $kinds.", fuelNote, sumNote).filter { it.isNotEmpty() }.joinToString(" "))
     }
 
     private fun mechanical(place: String, industry: JSONObject?, flows: JSONObject?, label: String, scale: Double, bad: Double, warn: Double): Pillar {

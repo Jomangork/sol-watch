@@ -113,6 +113,8 @@ class Runner(
                 Check.FACTIONS -> doFactions()
                 Check.ACCOUNT -> doAccount()
                 Check.RULES -> doRules()
+                Check.RECORDS -> doRecords()
+                Check.NEWS -> doNews()
                 else -> Unit
             }
         }
@@ -155,6 +157,7 @@ class Runner(
         val st = store ?: return null
         return try {
             val now = wallMs()
+            st.inTransaction { // one transaction: one disk sync for the alerts and every watcher state of this turn
             alerts.forEach { st.saveAlert(it, now) }
             val json = watcher.snapshotJson()
             if (json != lastSavedState) {
@@ -177,9 +180,12 @@ class Runner(
             saveIfChanged(st, STATE_BALLOT, ballotWatch.snapshotJson())
             saveIfChanged(st, STATE_STANDING, standingWatch.snapshotJson())
             saveIfChanged(st, STATE_HALCYON, halcyonWatch.snapshotJson())
+            saveIfChanged(st, STATE_GUARD, guardWatch.snapshotJson())
             saveIfChanged(st, STATE_GAMEVERSION, gameVersion.snapshotJson())
             saveIfChanged(st, STATE_NEWPLACES, newPlaces.snapshotJson())
             saveIfChanged(st, STATE_GIFT, giftWatch.snapshotJson())
+            saveIfChanged(st, STATE_BADGES, badgeWatch.snapshotJson())
+            saveIfChanged(st, STATE_NEWS, newsWatch.snapshotJson())
             saveIfChanged(st, STATE_FLIGHTS, fleetFlights.snapshotJson())
             saveIfChanged(st, STATE_ELEVATOR, elevatorCargo.snapshotJson())
             saveIfChanged(st, STATE_DEALS, dealsWatch.snapshotJson())
@@ -193,6 +199,7 @@ class Runner(
             if (lastMetaWriteMs?.let { now - it < META_EVERY_MS } != true) {
                 st.saveState(STATE_META, JSONObject().put("lastStepMs", now).toString())
                 lastMetaWriteMs = now
+            }
             }
             null
         } catch (e: Exception) {
@@ -309,6 +316,34 @@ class Runner(
         scheduler.done(Check.RULES, time.nowMs())
     }
 
+    /** `/records`: our new badges, and a rival being first in Sol on a badge. Silent at the first look. */
+    private fun doRecords() {
+        if (!ensureMe(Check.RECORDS)) return
+        ensureCompanyNames(Check.RECORDS)
+        val result = read("/records", Check.RECORDS, optional = true) ?: return
+        val rows = try {
+            RecordsParse.badges(bodyOf(result))
+        } catch (e: JSONException) {
+            return badData(Check.RECORDS)
+        }
+        alerts += badgeWatch.update(rows, myId, { id -> companyNames[id] ?: "Company #$id" }, wallMs())
+        scheduler.done(Check.RECORDS, time.nowMs())
+    }
+
+    /** `/news`: lines that name us (sabotage, raids, crew lost, ...). Silent at the first look. */
+    private fun doNews() {
+        if (!ensureMe(Check.NEWS)) return
+        ensureCompanyNames(Check.NEWS)
+        val result = read("/news", Check.NEWS, optional = true) ?: return
+        val rows = try {
+            NewsParse.rows(bodyOf(result))
+        } catch (e: JSONException) {
+            return badData(Check.NEWS)
+        }
+        alerts += newsWatch.update(rows, myId, myId?.let { companyNames[it] }, wallMs())
+        scheduler.done(Check.NEWS, time.nowMs())
+    }
+
     /** `/account` (about 0.4 KiB): the daily login gift. A timer reads it again at the last-call mark. */
     private fun doAccount() {
         val result = read("/account", Check.ACCOUNT, optional = true) ?: return
@@ -376,6 +411,20 @@ class Runner(
     @Volatile var onLogos: (Map<String, String>) -> Unit = {}
     private var logosTriedAt = Long.MIN_VALUE
 
+    /** Saves a block of raw battle evidence (see [BattleEvidence]); set by the service, which keeps them in a small file. */
+    @Volatile var onEvidence: (String) -> Unit = {}
+    private var lastFleetsBody: String? = null
+    private var lastMapBody: String? = null
+
+    /** When this pass added an alert that is evidence-worthy (our fight, or a fleet heading for a point in open space), saves the raw lists. */
+    private fun captureEvidence(firstNew: Int) {
+        val triggers = alerts.subList(firstNew, alerts.size).filter { BattleEvidence.isTrigger(it) }
+        if (triggers.isEmpty()) return
+        val why = triggers.joinToString("; ") { it.kind + ": " + it.title }.take(400)
+        val stamp = java.text.SimpleDateFormat("d MMM yyyy HH:mm:ss", java.util.Locale.ENGLISH).format(java.util.Date(wallMs()))
+        runCatching { onEvidence(BattleEvidence.build(stamp, why, lastFleetsBody, lastMapBody)) }
+    }
+
     /** The shape of lists the app does not read yet (see [ShapeNote]), for the Support report. */
     @Volatile private var seenShapesMap: Map<String, String> = emptyMap()
     fun seenShapes(): List<String> = seenShapesMap.map { (k, v) -> "$k: $v" }
@@ -397,9 +446,12 @@ class Runner(
     val elevatorCargo: TripWatcher = restoreOr(STATE_ELEVATOR, { TripWatcher.restore(it, false) }) { TripWatcher(false) }
     val gameVersion: GameVersionWatcher = restoreOr(STATE_GAMEVERSION, { GameVersionWatcher.restore(it) }) { GameVersionWatcher() }
     val newPlaces: NewPlacesWatcher = restoreOr(STATE_NEWPLACES, { NewPlacesWatcher.restore(it) }) { NewPlacesWatcher() }
+    val badgeWatch: BadgeWatcher = restoreOr(STATE_BADGES, { BadgeWatcher.restore(it) }) { BadgeWatcher() }
+    val newsWatch: NewsWatcher = restoreOr(STATE_NEWS, { NewsWatcher.restore(it) }) { NewsWatcher() }
     val ballotWatch: BallotWatcher = restoreOr(STATE_BALLOT, { BallotWatcher.restore(it) }) { BallotWatcher() }
     val standingWatch: StandingWatcher = restoreOr(STATE_STANDING, { StandingWatcher.restore(it) }) { StandingWatcher() }
     val halcyonWatch: HalcyonWatcher = restoreOr(STATE_HALCYON, { HalcyonWatcher.restore(it) }) { HalcyonWatcher() }
+    val guardWatch: GuardWatcher = restoreOr(STATE_GUARD, { GuardWatcher.restore(it) }) { GuardWatcher() }
     val giftWatch: DailyGiftWatcher = restoreOr(STATE_GIFT, { DailyGiftWatcher.restore(it) }) { DailyGiftWatcher() }
     private var ballotNow: BallotState? = null
     val contractsWatch: ContractWatcher = restoreOr(STATE_CONTRACTS, { ContractWatcher.restore(it) }) { ContractWatcher() }
@@ -576,7 +628,10 @@ class Runner(
         } catch (e: JSONException) {
             return badData(Check.FLEETS_MAP)
         }
+        lastMapBody = bodyOf(result)
+        val firstNew = alerts.size
         alerts += combat.update(data, ctx, clock, wallMs())
+        captureEvidence(firstNew)
         scheduler.done(Check.FLEETS_MAP, time.nowMs())
     }
 
@@ -590,6 +645,8 @@ class Runner(
         } catch (e: JSONException) {
             return badData(Check.FLEETS)
         }
+        lastFleetsBody = body
+        val firstNew = alerts.size
         navyId = parsed.second
         navyLearned = true
         runCatching { CombatParse.navy(body) }.getOrNull()?.let { companyNames[it.first] = it.second }
@@ -606,6 +663,11 @@ class Runner(
                 alerts += fleetFlights.update(trips, clock, wallMs())
             }
         }
+        // guard duties: a fleet chasing on its own (same read, no extra cost)
+        runCatching { GuardParse.parse(body) }.getOrNull()?.let { items ->
+            alerts += guardWatch.update(items, { id -> placeNames[id] ?: GameText.tidy(id) }, clock, wallMs())
+        }
+        captureEvidence(firstNew)
         scheduler.done(Check.FLEETS, time.nowMs())
         // a due-time read just after the next ready time, so the ordinary read can stay slow (the craft-arrival pattern)
         scheduler.clearTimer(Check.FLEETS)
@@ -616,6 +678,7 @@ class Runner(
     private fun combatContext(owner: Check): CombatContext? {
         if (!ensureMe(owner)) return null
         ensureAlliance(owner)
+        ensureMarks(owner)
         ensureNavy(owner)
         ensureCompanyNames(owner)
         ensureMilitary(owner)
@@ -685,12 +748,28 @@ class Runner(
         val r = read("/alliance", owner) ?: return
         runCatching { CombatParse.alliance(bodyOf(r)) }.getOrNull()?.let {
             allyIds = it.memberIds
-            marked = it.hostileMarked
             companyNames.putAll(it.names)
             if (it.name.isNotEmpty()) onAllianceName(it.name)
             allianceAt = time.nowMs()
         }
     }
+
+    /**
+     * Whether WE are marked hostile (a caught spy of ours): `/discoveries` `hostileTo`, the alliances we are marked hostile to. Then Earth and
+     * Moon space is not safe for us. `/alliance` `hostileMarks` is the opposite (rival spies caught on us, marked hostile to our alliance)
+     * and must not be used: it made routine UEG Navy patrols alert as threats (2026-11-30).
+     */
+    private fun ensureMarks(owner: Check) {
+        if (!stale(marksAt, HALF_HOUR_MS)) return
+        marksAt = time.nowMs() - HALF_HOUR_MS + RETRY_CONTEXT_MS // on failure, try again soon
+        val r = read("/discoveries", owner, optional = true) ?: return
+        runCatching { CombatParse.markedHostile(bodyOf(r)) }.getOrNull()?.let {
+            marked = it
+            marksAt = time.nowMs()
+        }
+    }
+
+    private var marksAt = Long.MIN_VALUE
 
     private fun ensureMilitary(owner: Check) {
         if (unitRoles != null && !stale(militaryAt, NAMES_REFRESH_MS)) return
@@ -970,15 +1049,18 @@ class Runner(
         const val STATE_BALLOT = "ballot_watch"
         const val STATE_STANDING = "standing_watch"
         const val STATE_HALCYON = "halcyon_watch"
+        const val STATE_GUARD = "guard_watch"
         const val STATE_GAMEVERSION = "game_version"
         const val STATE_NEWPLACES = "new_places"
         const val STATE_GIFT = "gift_watch"
+        const val STATE_BADGES = "badge_watch"
+        const val STATE_NEWS = "news_watch"
         const val STATE_FLIGHTS = "fleet_flights"
         const val STATE_ELEVATOR = "elevator_cargo"
         const val STATE_DEALS = "deal_watch"
         const val STATE_MYALERTS = "my_alerts_state"
         const val META_EVERY_MS = 30_000L
-        val HANDLED = setOf(Check.ME, Check.RESEARCH, Check.COMPANY, Check.CALENDAR, Check.CHAT, Check.FLEETS_MAP, Check.FLEETS, Check.CRAFT, Check.INDUSTRY, Check.DEFENSE, Check.CONTRACTS, Check.FACTIONS, Check.ACCOUNT, Check.RULES)
+        val HANDLED = setOf(Check.ME, Check.RESEARCH, Check.COMPANY, Check.CALENDAR, Check.CHAT, Check.FLEETS_MAP, Check.FLEETS, Check.CRAFT, Check.INDUSTRY, Check.DEFENSE, Check.CONTRACTS, Check.FACTIONS, Check.ACCOUNT, Check.RULES, Check.RECORDS, Check.NEWS)
         const val ONE_HOUR_MS = 3_600_000L
         const val HALF_HOUR_MS = 1_800_000L
         const val RETRY_CONTEXT_MS = 600_000L

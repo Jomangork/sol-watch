@@ -33,7 +33,7 @@ class TripsTest {
         run(w, listOf(trip("1")))
         val out = run(w, listOf(trip("1", to = "Earth orbit", arrive = day(6.0))), now + 5 * min)
         assertEquals(listOf("fleet_rerouted"), out.map { it.kind })
-        assertTrue(out[0].text, out[0].text.contains("bound for Moon orbit"))
+        assertTrue(out[0].text, out[0].text.contains("was heading for Moon orbit"))
     }
 
     @Test

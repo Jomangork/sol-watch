@@ -1,0 +1,165 @@
+package local.solwatch.app.watch
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/*
+ * Badges and Solar News about us.
+ *  - `/records` lists every badge every company has earned: {companyId, badgeId, day, first}. About 18 KB gzipped, 304 when unchanged.
+ *    Ours are announced once; a badge another company is first in Sol to earn is announced once too (a race to know about).
+ *  - `/news` is the latest 50 Solar News lines. Only the ones that name us and are not already covered elsewhere
+ *    (combat, craft and badge alerts have their own) are announced: sabotage, raids, crew lost, colony evacuated, a failed launch,
+ *    a project honour.
+ * Both are silent at the first look (what was already there is not news) and survive a restart.
+ */
+
+data class BadgeRow(val companyId: Long, val badgeId: String, val day: Double, val first: Boolean)
+
+object RecordsParse {
+    @Throws(JSONException::class)
+    fun badges(body: String): List<BadgeRow> {
+        val a = JSONObject(body).getJSONArray("badges")
+        val out = ArrayList<BadgeRow>(a.length())
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            val id = o.optString("badgeId")
+            if (id.isEmpty() || !o.has("companyId") || o.isNull("companyId")) continue
+            out += BadgeRow(o.getLong("companyId"), id, o.optDouble("day", Double.NaN), o.optBoolean("first"))
+        }
+        return out
+    }
+
+    /** "frequent_flyer_ii" becomes "Frequent Flyer II". The game gives ids, not names, so this works for badges added later too. */
+    fun badgeName(id: String): String {
+        val roman = setOf("i", "ii", "iii", "iv", "v", "vi")
+        return id.split('_').filter { it.isNotEmpty() }.joinToString(" ") { w ->
+            if (w in roman) w.uppercase() else w.replaceFirstChar { it.uppercase() }
+        }
+    }
+}
+
+class BadgeWatcher {
+    private var seeded = false
+    private val ours = LinkedHashSet<String>()
+    private val firsts = LinkedHashSet<String>()
+
+    fun update(rows: List<BadgeRow>, myId: Long?, nameOf: (Long) -> String, nowMs: Long): List<Alert> {
+        if (myId == null || rows.isEmpty()) return emptyList() // an empty list is a bad read, not "all badges gone"
+        val out = ArrayList<Alert>()
+        val first = !seeded
+        for (r in rows.sortedBy { if (it.day.isNaN()) Double.MAX_VALUE else it.day }) {
+            if (r.companyId == myId) {
+                if (!ours.add(r.badgeId)) continue
+                if (first) continue
+                val name = RecordsParse.badgeName(r.badgeId)
+                val firstInSol = r.first
+                out += Alert(
+                    "badge_earned", Priority.NORMAL,
+                    if (firstInSol) "First in Sol: $name" else "Badge earned: $name",
+                    (if (firstInSol) "We are the first company in Sol to earn $name. " else "We earned $name. ") + "Every badge earns a merit to spend on a perk.",
+                    r.day, nowMs, "badge:${r.badgeId}", "/records", "Company",
+                )
+                if (r.first) firsts += r.badgeId
+            } else if (r.first) {
+                if (!firsts.add(r.badgeId)) continue
+                if (first) continue
+                val name = RecordsParse.badgeName(r.badgeId)
+                out += Alert(
+                    "badge_rival_first", Priority.NORMAL, "Rival first: $name",
+                    "${nameOf(r.companyId)} is the first company in Sol to earn $name.",
+                    r.day, nowMs, "badge_first:${r.badgeId}", "/records", "Company",
+                )
+            }
+        }
+        // our own first-in-Sol badges are known even when announced earlier
+        rows.filter { it.first && it.companyId == myId }.forEach { firsts += it.badgeId }
+        seeded = true
+        return out.take(MAX_PER_LOOK)
+    }
+
+    fun snapshotJson(): String = JSONObject().put("seeded", seeded).put("ours", JSONArray(ours.toList())).put("firsts", JSONArray(firsts.toList())).toString()
+
+    companion object {
+        const val MAX_PER_LOOK = 6
+        fun restore(json: String): BadgeWatcher = BadgeWatcher().also { w ->
+            runCatching {
+                val o = JSONObject(json)
+                w.seeded = o.optBoolean("seeded")
+                o.optJSONArray("ours")?.let { a -> for (i in 0 until a.length()) w.ours += a.getString(i) }
+                o.optJSONArray("firsts")?.let { a -> for (i in 0 until a.length()) w.firsts += a.getString(i) }
+            }
+        }
+    }
+}
+
+data class NewsRow(val id: Long, val companyId: Long?, val kind: String, val text: String, val day: Double)
+
+object NewsParse {
+    /** `/news` is a plain list, newest first. */
+    @Throws(JSONException::class)
+    fun rows(body: String): List<NewsRow> {
+        val a = JSONArray(body)
+        val out = ArrayList<NewsRow>(a.length())
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            if (!o.has("id")) continue
+            out += NewsRow(
+                o.getLong("id"), if (o.isNull("companyId") || !o.has("companyId")) null else o.getLong("companyId"),
+                o.optString("kind"), o.optString("text"), o.optDouble("day", Double.NaN),
+            )
+        }
+        return out
+    }
+}
+
+class NewsWatcher {
+    private var seeded = false
+    private var lastId = 0L
+
+    /** [myName] may be unknown (null): then only lines tagged with our company id count. */
+    fun update(rows: List<NewsRow>, myId: Long?, myName: String?, nowMs: Long): List<Alert> {
+        if (myId == null || rows.isEmpty()) return emptyList()
+        val newest = rows.maxOf { it.id }
+        if (!seeded) {
+            seeded = true
+            lastId = newest
+            return emptyList()
+        }
+        val out = ArrayList<Alert>()
+        for (r in rows.filter { it.id > lastId }.sortedBy { it.id }) {
+            val title = TITLES[r.kind] ?: continue
+            val named = r.companyId == myId || (!myName.isNullOrBlank() && r.text.contains(myName))
+            if (!named) continue
+            out += Alert(
+                if (r.kind == "project_honor") "news_honor" else "news_hit", Priority.NORMAL, title, r.text,
+                r.day, nowMs, "news:${r.id}", "/news", "Company",
+            )
+        }
+        if (newest > lastId) lastId = newest
+        return out.take(MAX_PER_LOOK)
+    }
+
+    fun snapshotJson(): String = JSONObject().put("seeded", seeded).put("lastId", lastId).toString()
+
+    companion object {
+        const val MAX_PER_LOOK = 6
+        /** News kinds worth an alert when they name us. Combat, craft and badge lines are left out: those have their own alerts. */
+        val TITLES = mapOf(
+            "strike" to "Sabotage against us",
+            "raid" to "Raid on our station",
+            "crew_lost" to "Crew lost",
+            "colony_evacuated" to "Colony evacuated",
+            "launch_failure" to "Launch failed",
+            "project_honor" to "Project honour",
+        )
+
+        fun restore(json: String): NewsWatcher = NewsWatcher().also { w ->
+            runCatching {
+                val o = JSONObject(json)
+                w.seeded = o.optBoolean("seeded")
+                w.lastId = o.optLong("lastId")
+            }
+        }
+    }
+}

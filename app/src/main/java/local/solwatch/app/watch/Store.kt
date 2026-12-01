@@ -46,6 +46,17 @@ interface Store {
 
     fun countAlerts(): Int = recentAlerts(Int.MAX_VALUE).size
 
+    /** Newest first: alerts at or after [sinceMs] that are not Chat (so a busy global chat cannot push the rest out of a fixed-size list). */
+    fun alertsSinceExceptChat(sinceMs: Long, limit: Int = 2_000): List<StoredAlert> =
+        recentAlerts(Int.MAX_VALUE).filter { it.alert.realMs >= sinceMs && !it.alert.topic.equals("Chat", ignoreCase = true) }.take(limit)
+
+    /** How many alerts are at or after [sinceMs], not counting those of kind [exceptKind]. */
+    fun countAlertsSince(sinceMs: Long, exceptKind: String? = null): Int =
+        recentAlerts(Int.MAX_VALUE).count { it.alert.realMs >= sinceMs && it.alert.kind != exceptKind }
+
+    /** Runs [block] as one unit of writes (the real store makes it one transaction, so the disk is synced once). */
+    fun <T> inTransaction(block: () -> T): T = block()
+
     fun loadState(name: String): String?
     fun saveState(name: String, json: String)
 }

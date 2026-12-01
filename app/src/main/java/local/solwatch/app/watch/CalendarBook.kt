@@ -9,7 +9,7 @@ enum class CalendarSource { RULES, COMPANY, RESEARCH, FLEETS, POWER, DEFENSE, FA
 /**
  * The calendar the user sees. Entries are built fresh from the game's data each time ([Calendar.build]); this book
  * adds what the data alone cannot:
- *  - an entry whose time has passed STAYS until the user dismisses it (the game forgets it, the book does not);
+ *  - an entry whose time has passed stays for [KEEP_PASSED_MS] (24 hours: the Today timeline covers the same window) even if the game forgets it, then goes;
  *  - an entry that has already passed when it is first seen is ignored (so old game dates don't flood in);
  *  - a future entry the game no longer lists is dropped (cancelled or changed), but only if its source was read;
  *  - dismissing is remembered (saved at once), and a dismissed entry does not come back.
@@ -50,7 +50,7 @@ class CalendarBook(private val store: Store? = null, private val onChange: () ->
                 val drop = when {
                     item.dismissed && passed -> true // nothing left to hold back
                     key in present -> false
-                    passed -> false // gone from the data but it happened: stays until dismissed
+                    passed -> nowMs - item.entry.atMs > KEEP_PASSED_MS // it happened: kept for a day, then it goes (the alert is in the history)
                     else -> sourceOf(item.entry) in refreshed // future and the game dropped it
                 }
                 if (drop) {
@@ -111,6 +111,7 @@ class CalendarBook(private val store: Store? = null, private val onChange: () ->
 
     companion object {
         const val STATE = "calendar"
+        const val KEEP_PASSED_MS = 24L * 3_600_000L
 
         fun keyOf(e: CalendarEntry): String = "${e.id}@${"%.3f".format(java.util.Locale.ROOT, e.day)}"
 

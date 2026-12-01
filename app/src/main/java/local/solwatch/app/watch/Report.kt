@@ -66,6 +66,8 @@ class ReportInput(
     val connectionLines: List<String> = emptyList(),
     /** The shape of data the app does not read yet (field names only, never values); empty = no section. */
     val seenLines: List<String> = emptyList(),
+    /** Raw battle evidence saved by the app (see [BattleEvidence]); empty = no section. */
+    val evidenceLines: List<String> = emptyList(),
 )
 
 /**
@@ -143,6 +145,11 @@ object ReportBuilder {
         if (i.seenLines.isNotEmpty()) {
             title("Seen in the game data (the shape only: field names, no values)")
             i.seenLines.forEach { line(it) }
+        }
+
+        if (i.evidenceLines.isNotEmpty()) {
+            title("Battle evidence (raw game lists about our fleets' orders and fights; it holds your own fleet names and numbers, never the key: look before pasting it anywhere public)")
+            i.evidenceLines.takeLast(600).forEach { line(it) }
         }
 
         title("Recent activity (turns with reads, alerts or problems)")

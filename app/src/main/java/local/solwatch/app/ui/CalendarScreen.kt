@@ -49,8 +49,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * The calendar: dated things coming up, and things whose time has passed, which stay here until dismissed.
- * Entries that have passed are listed first with a Dismiss button.
+ * The calendar: dated things coming up, with the Today timeline above them (the last 24 hours of alerts, the next 24 hours of dated things).
+ * An entry whose time has passed is dropped from the book after a day (its alert stays in the history).
  */
 @Composable
 fun CalendarScreen(padding: PaddingValues) {
@@ -102,8 +102,10 @@ fun CalendarScreen(padding: PaddingValues) {
         return
     }
 
-    val passed = entries.filter { it.atMs < now && CalendarTopics.matches(it, topic) }
     val ahead = entries.filter { it.atMs >= now && CalendarTopics.matches(it, topic) }
+    // The Today timeline already lists the next 24 hours of dated things (and its rows open their card), so "Coming up" starts after that
+    val todayCovers = !month && topic == CalendarTopics.ALL && todayShow != "Past"
+    val later = if (todayCovers) ahead.filter { it.atMs > now + Timeline.WINDOW_MS } else ahead
     val next = remember(entries, now / 60_000) { CalendarTopics.nextMajor(entries, now) }
 
     TopList(padding, listState) {
@@ -157,21 +159,17 @@ fun CalendarScreen(padding: PaddingValues) {
             if (todayShow == "All" && !row.past && (i == 0 || shown[i - 1].past)) {
                 item(key = "today_now") { Text("Now", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) }
             }
-            item(key = "today_${row.source}_${row.atMs}_${i}") { TodayRow(row, now) }
+            item(key = "today_${row.source}_${row.atMs}_${i}") { TodayRow(row, now, row.key?.let { k -> { openKey = k } }) }
         }
         }
         if (entries.isEmpty()) {
             item { Text("Nothing yet. Start watching, and dated events fill in here.") }
-        } else if (passed.isEmpty() && ahead.isEmpty()) {
+        } else if (ahead.isEmpty()) {
             item { Text("Nothing under $topic.") }
         }
-        if (passed.isNotEmpty()) {
-            item { Text("Happened: dismiss when you have seen them", style = MaterialTheme.typography.titleMedium) }
-            items(passed, key = { CalendarBook.keyOf(it) }) { Entry(it, now, true, { openKey = CalendarBook.keyOf(it) }) { book.dismiss(CalendarBook.keyOf(it)) } }
-        }
-        if (ahead.isNotEmpty()) {
-            item { Text("Coming up", style = MaterialTheme.typography.titleMedium) }
-            val rows = CalendarTopics.rows(ahead)
+        if (later.isNotEmpty()) {
+            item { Text(if (todayCovers) "Coming up later" else "Coming up", style = MaterialTheme.typography.titleMedium) }
+            val rows = CalendarTopics.rows(later)
             items(rows, key = { r -> "row_" + r.joinToString("|") { CalendarBook.keyOf(it) } }) { row ->
                 if (row.size == 1) Entry(row[0], now, false, { openKey = CalendarBook.keyOf(row[0]) }) {}
                 else BuildsRow(row, now) { openKey = CalendarBook.keyOf(it) }
@@ -299,8 +297,8 @@ private fun addToPhoneCalendar(context: android.content.Context, e: CalendarEntr
 }
 
 @Composable
-private fun TodayRow(row: TimelineItem, now: Long) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+private fun TodayRow(row: TimelineItem, now: Long, onOpen: (() -> Unit)? = null) {
+    Card(modifier = if (onOpen != null) Modifier.fillMaxWidth().clickable(onClick = onOpen) else Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(row.title, style = MaterialTheme.typography.titleSmall)
             Text(

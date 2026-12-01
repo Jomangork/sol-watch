@@ -46,6 +46,9 @@ object Graph {
     /** The shape of data the app does not read yet, for the report (field names only). */
     @Volatile var seenProvider: (() -> List<String>)? = null
 
+    /** Saved battle evidence for the report (see BattleEvidence); set by the watching service. */
+    @Volatile var evidenceFile: local.solwatch.app.watch.EvidenceFile? = null
+
     /** The calendar as the screen shows it; refreshed whenever the book changes. */
     val calendar = mutableStateOf<List<CalendarEntry>>(emptyList())
     val forecasts = mutableStateOf<List<Forecast>>(emptyList())
@@ -191,6 +194,34 @@ object Graph {
     val batteryNoteState = mutableStateOf("")
 
     private var store: SqliteStore? = null
+    private var sharedApi: local.solwatch.app.data.SolApi? = null
+    private val settingsLock = Any()
+
+    /**
+     * The one [local.solwatch.app.data.SolApi] of the app: one rate limiter, one pause state (a 429 pauses every caller) and one
+     * saved ETag cache, shared by the watcher, the Plans screen, the logo button and "Check my key".
+     */
+    @Synchronized
+    fun api(context: Context): local.solwatch.app.data.SolApi = sharedApi ?: run {
+        val app = context.applicationContext
+        val keys = local.solwatch.app.data.KeyFile(app)
+        local.solwatch.app.data.SolApi(
+            baseUrl = "https://solthegame.com/api/v1",
+            keyProvider = { keys.read() },
+            transport = local.solwatch.app.data.HttpTransport(),
+            cache = local.solwatch.app.data.PersistentEtagCache(store(app)),
+            limiter = local.solwatch.app.data.RateLimiter(local.solwatch.app.data.MonotonicTime),
+            time = local.solwatch.app.data.MonotonicTime,
+            userAgent = "SolWatch-remake",
+            rejected = local.solwatch.app.data.RejectedKeyMemory.persistent(app),
+        )
+    }.also { sharedApi = it }
+
+    /** Call when a key is saved or removed: the new key starts without the old key's pause, lockout or refusal. */
+    fun keyChanged(context: Context) {
+        local.solwatch.app.data.RejectedKeyMemory.persistent(context.applicationContext).forget()
+        api(context).resetPauses()
+    }
     private var book: CalendarBook? = null
 
     @Synchronized
@@ -444,10 +475,10 @@ object Graph {
     fun isMetered(context: Context): Boolean =
         runCatching { context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered }.getOrDefault(false)
 
-    private fun saveSettings(s: SqliteStore) = s.saveState(
+    private fun saveSettings(s: SqliteStore) = synchronized(settingsLock) { s.saveState(
         SETTINGS,
         JSONObject().put("network", JSONObject(network.toJson())).put("quiet", JSONObject(quiet.toJson())).put("tones2", JSONObject(toneChoice.toJson())).put("look", JSONObject(look.toJson())).put("logos", JSONObject(logoCodes)).put("widget", JSONObject(widget.toJson())).put("logoOkMs", logoOkMs).put("logoTryMs", logoTryMs).put("batteryNote", batteryNote).put("historyDays", historyDays).put("myAlerts", MyRule.listToJson(myRules)).put("contractFilter", contractFilter.toJson()).put("dailyStatus", dailyStatus.toJson()).put("updatesOn", updatesOn).put("watching", watchingWanted).put("ignore", JSONObject(ignore.toJson())).put("chatGlobal", chatGlobal).put("chatAlliance", chatAlliance).toString(),
-    )
+    ) }
 
     private const val SETTINGS = "settings"
     private const val NOTIFY = "notify"

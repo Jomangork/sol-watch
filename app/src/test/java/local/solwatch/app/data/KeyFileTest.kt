@@ -146,4 +146,22 @@ class KeyFileTest {
         assertTrue(KeyCheck.describe(odd).contains("could not match"))
         assertEquals(null, KeyCheck.sectionsOf("not json"))
     }
+
+    /** Fails the first [failures] times it is asked to decrypt, then works (a Keystore that is not ready just after boot). */
+    private class FlakyOnce(private val inner: KeyCipher, var failures: Int = 1) : KeyCipher {
+        override fun encrypt(plain: ByteArray) = inner.encrypt(plain)
+        override fun decrypt(data: ByteArray): ByteArray {
+            if (failures > 0) { failures--; throw IllegalStateException("keystore not ready") }
+            return inner.decrypt(data)
+        }
+    }
+
+    @Test
+    fun aKeystoreThatFailsOnceDoesNotMakeTheSameFileUnreadable() {
+        KeyFile(dir, Scramble()).save("abc")
+        val k = KeyFile(dir, FlakyOnce(Scramble()))
+        assertNull(k.read())
+        assertEquals("abc", k.read()) // the failure was not remembered
+        assertEquals("abc", k.read())
+    }
 }

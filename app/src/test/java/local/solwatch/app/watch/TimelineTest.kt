@@ -27,6 +27,14 @@ class TimelineTest {
     }
 
     @Test
+    fun aCalendarRowCarriesItsKeySoTheScreenCanOpenItsCard() {
+        val e = entry("research:a", "Research done", now + hour)
+        val rows = Timeline.build(now, listOf(stored("old", now - hour)), listOf(e))
+        assertEquals(CalendarBook.keyOf(e), rows.single { it.source == "calendar" }.key)
+        assertEquals(null, rows.single { it.source == "alert" }.key)
+    }
+
+    @Test
     fun chatIsLeftOutUnlessAskedFor() {
         val alerts = listOf(stored("chat line", now - hour, topic = "Chat"), stored("research", now - 2 * hour))
         assertEquals(listOf("research"), Timeline.build(now, alerts, emptyList()).map { it.title })
