@@ -7,7 +7,8 @@ import org.json.JSONObject
  * Shapes read live on 3 Dec 2026 (Outpost One): a crew mission has `crew` > 0 and `siteId` ("io/outpost1"); a supplies mission is a cargo pod with
  * `cargo: {crew_supplies: 434.61}` and the same `siteId`; both are `preparing` until launch, then `transit`, then `complete`. The place's own supplies are
  * `/company` `sustainment[].supplies` (`netDaysLeft`, in game days; a place with no crew yet may have no entry at all).
- * Proven for those two missions only; a crew pod to a station (no siteId) is not covered. One alert per crew mission.
+ * A crew pod to a station has no siteId: its `destinationId` ("LEO", "moon") is used then, but only for a place `/company` lists
+ * (`sustainment[]` has "LEO" and "moon"), so crew heading home to Earth never counts. One alert per crew mission.
  */
 object CrewOrganics {
     const val GOODS = "crew_supplies"
@@ -32,6 +33,10 @@ object CrewOrganics {
         return out
     }
 
+    /** Where a mission's cargo or crew ends up: its site, or its destination when it has no site and `/company` lists that place. */
+    fun destination(m: CraftMission, daysAt: Map<String, Double>): String =
+        if (m.siteId.isNotEmpty()) m.siteId else if (m.destinationId in daysAt) m.destinationId else ""
+
     fun alerts(
         missions: List<CraftMission>, myId: Long?, daysAt: Map<String, Double>?, names: Map<String, String>, clock: GameClock?, nowMs: Long,
     ): List<Alert> {
@@ -39,12 +44,14 @@ object CrewOrganics {
         val out = ArrayList<Alert>()
         val day = clock?.gameDayAt(nowMs) ?: 0.0
         for (m in missions) {
-            if (m.companyId != myId || m.status !in FLYING || m.crew <= 0 || m.siteId.isEmpty()) continue
-            val have = daysAt[m.siteId] ?: 0.0
+            if (m.companyId != myId || m.status !in FLYING || m.crew <= 0) continue
+            val dest = destination(m, daysAt)
+            if (dest.isEmpty()) continue
+            val have = daysAt[dest] ?: 0.0
             if (have >= MIN_DAYS) continue
-            val onTheWay = missions.any { it.companyId == myId && it.status in FLYING && it.siteId == m.siteId && it.suppliesQty > 0.0 }
+            val onTheWay = missions.any { it.companyId == myId && it.status in FLYING && destination(it, daysAt) == dest && it.suppliesQty > 0.0 }
             if (onTheWay) continue
-            val where = names[m.siteId] ?: GameText.tidy(m.siteId)
+            val where = names[dest] ?: GameText.tidy(dest)
             val stateText = if (m.status == "preparing") "waiting to launch" else "already on the way"
             out += Alert(
                 "crew_organics", if (m.status == "transit") Priority.URGENT else Priority.NORMAL, "Crew bound for $where, no organics there or coming",

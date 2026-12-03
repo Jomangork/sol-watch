@@ -443,3 +443,29 @@ class OwnFleetsWatcher {
         }
     }
 }
+
+
+/**
+ * Rival armed fleets heading for our places right now, for the "Needs attention" card. Same filters as the incoming-fleet alert
+ * (not ours, not allied, armed, our place, not ignored, Earth and Moon space only when we are marked), with no memory of what was announced.
+ */
+fun incomingFleetLines(data: FleetMapData, ctx: CombatContext, clock: GameClock?, nowMs: Long): List<AttentionLine> {
+    val out = ArrayList<AttentionLine>()
+    for (m in data.moves) {
+        if (m.companyId == ctx.myId || m.companyId in ctx.friends || m.toId !in ctx.ourPlaces) continue
+        if (ctx.ignore.companyIgnored(m.companyId, ctx.companyNames) || ctx.ignore.placeIgnored(m.toId, ctx.placeNames)) continue
+        val armed = m.units.filterKeys { it in ctx.warUnits }
+        if (armed.isEmpty()) continue
+        if (ctx.ignore.earthMoon && ctx.placeBodies[m.toId] in CombatWatcher.SAFE_BODIES && !ctx.marked) continue
+        val who = ctx.companyNames[m.companyId] ?: "Company #${m.companyId}"
+        val arrive = if (m.arriveDay.isNaN() || clock == null) "" else {
+            val delta = clock.realMsFor(m.arriveDay) - nowMs
+            if (delta > 0) " Arrives ${TimeText.relative(delta)}." else ""
+        }
+        out += AttentionLine(
+            "fleet", "Incoming fleet at ${placeText(m.toId, ctx.placeNames)}",
+            "$who: ${unitsText(armed, ctx.unitNames)} from ${placeText(m.fromId, ctx.placeNames)}.$arrive",
+        )
+    }
+    return out
+}

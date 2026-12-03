@@ -94,11 +94,11 @@ class D10Test {
         val back = r.update(company("io/outpost1", 22.0, 900.0), names, clock, now).single()
         assertEquals("supplies_restored", back.kind)
         assertEquals(Priority.NORMAL, back.priority)
-        assertTrue(back.text, back.text.contains("4 crew were lost") && back.text.contains("22 remain"))
+        assertTrue(back.text, back.text.contains("At least 4 crew were lost") && back.text.contains("22 remain"))
         assertTrue(r.update(company("io/outpost1", 22.0, 900.0), names, clock, now).isEmpty()) // once
         // production catching up (no net days left) also ends the spell
         val r2 = CrewRisk(MemoryStore())
         r2.update(company("io/outpost1", 10.0, 0.0), names, clock, now)
-        assertTrue(r2.update(company("io/outpost1", 10.0, null), names, clock, now).single().text.contains("No crew were lost"))
+        assertTrue(r2.update(company("io/outpost1", 10.0, null), names, clock, now).single().text.contains("No crew were lost that I saw"))
     }
 }

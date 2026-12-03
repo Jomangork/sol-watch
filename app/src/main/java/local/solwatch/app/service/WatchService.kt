@@ -202,7 +202,9 @@ class WatchService : Service() {
         runCatching {
             val dir = java.io.File(filesDir, "reports").apply { mkdirs() }
             val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ENGLISH).format(java.util.Date(now))
-            java.io.File(dir, "report_$stamp.txt").writeText(ReportCollector.build(applicationContext))
+            val text = ReportCollector.build(applicationContext)
+            java.io.File(dir, "report_$stamp.txt").writeText(text)
+            ExportHook.write(applicationContext, text) // dev build only: a copy in Downloads/SolWatch that a PC can pull
             dir.listFiles()?.sortedByDescending { it.name }?.drop(ReportSchedule.KEEP_FILES)?.forEach { it.delete() }
         }
     }

@@ -197,7 +197,7 @@ object AlertKinds {
         Info("expertise_level", "Expertise level earned", "Your work in an expertise track passed the line for a new level (pick it in HQ > Expertise).", "Company", null),
         Info("breakin_lockout_end", "Break-in lockout over", "A lockout after a failed break-in (Curie, Cameron) has ended and you can try again.", "Research", null),
         Info("ueg_tier", "UEG tier changed", "Your UEG tier (trusted, partner, ally, guardian) rose or fell.", "Politics", null),
-        Info("crew_walkoff", "Crew supplies out", "A place with crew has run out of supplies; frontier crews without life support start joining raiders. Also sent for each drop in a short place's crew count.", "Company", NotifyLevel.LOUD),
+        Info("crew_walkoff", "Crew supplies out", "A place with crew has run out of supplies; frontier crews without supplies start to leave (settlers go back to Earth). Also sent for each drop in a short place's crew count, including a drop just after supplies return.", "Company", NotifyLevel.LOUD),
         Info("research2_done", "Second research slot", "The project in the second research slot ended, or the slot is idle.", "Research", null),
         Info("crew_organics", "Crew without organics", "Crew are on their way to a place that has no crew supplies and none on the way.", "Craft", null),
         Info("supplies_incoming", "Supplies falling, delivery coming", "Crew supplies at a place with crew run out within 72 hours but a big enough delivery lands in time (quiet).", "Company", NotifyLevel.SILENT),

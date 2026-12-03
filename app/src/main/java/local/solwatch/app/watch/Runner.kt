@@ -35,6 +35,7 @@ class Runner(
     val research2Watch: Research2Watch = Research2Watch(store),
     val crewRisk: CrewRisk = CrewRisk(store),
     val supplyOutlook: SupplyOutlook = SupplyOutlook(store),
+    val attention: AttentionBoard = AttentionBoard(store),
     val countdown: CountdownWatcher = store?.let { st ->
         runCatching { st.loadState(STATE_COUNTDOWN)?.let { CountdownWatcher.restore(it) } }.getOrNull()
     } ?: CountdownWatcher(),
@@ -220,6 +221,7 @@ class Runner(
     private var industryDeliveries: List<Delivery> = emptyList()
     private var craftDeliveriesSeen = false
     private var industryDeliveriesSeen = false
+    private var standingCarriers: Map<String, List<Long>> = emptyMap()
     private var uegStandingNow: Double? = null
     private var uegTierNow: String? = null
 
@@ -531,6 +533,7 @@ class Runner(
         alerts += storage.update(rooms, placeNames, clock, wallMs(), known.mapValues { it.value.name })
         industryDeliveries = SupplyDeliveries.fromIndustry(bodyOf(result))
         industryDeliveriesSeen = true
+        standingCarriers = SupplyDeliveries.standingCarriers(bodyOf(result))
         runCatching { IndustryParse.stock(bodyOf(result)) }.getOrNull()?.let { lines ->
             stockHoursNow = MyValuesParse.stockHours(lines, clock)
             stockPlacesNow = lines.groupBy({ it.goodId }, { it.placeId }).mapValues { it.value.distinct() }
@@ -539,6 +542,10 @@ class Runner(
         runCatching { PowerState.parse(bodyOf(result)) }.getOrNull()?.let { ps ->
             ps.rulesDay?.let { powerRulesDay = it }
             alerts += powerWatch.update(ps, placeNames, clock, wallMs())
+            attention.set("life", ps.places.filter { it.lifeShare < 0.9999 }.map { pl ->
+                val n = placeNames[pl.placeId] ?: GameText.tidy(pl.placeId)
+                AttentionLine("life", "Life support short at $n", "Life support gets ${Math.round(pl.lifeShare * 100).toInt()}% of its power. The crew there is at risk.")
+            }, wallMs())
         }
         runCatching { TripParse.elevatorTrips(bodyOf(result), known.mapValues { it.value.name }) { id -> placeNames[id] ?: GameText.tidy(id) } }.getOrNull()?.let { trips ->
             alerts += elevatorCargo.update(trips, clock, wallMs())
@@ -652,7 +659,9 @@ class Runner(
         missionNamesNow = data.missions.associate { it.id to it.name }
         alerts += craft.update(data, myId, clock, wallMs())
         alerts += CommsLimit.alerts(data.missions, myId, clock, wallMs())
-        alerts += CrewOrganics.alerts(data.missions, myId, sustainDaysNow, placeNames, clock, wallMs())
+        val organics = CrewOrganics.alerts(data.missions, myId, sustainDaysNow, placeNames, clock, wallMs())
+        alerts += organics
+        if (sustainDaysNow != null) attention.set("organics", organics.map { AttentionLine("organics", it.title, it.text) }, wallMs())
         craftDeliveries = SupplyDeliveries.fromCraft(data.missions, myId)
         craftDeliveriesSeen = true
         scheduler.done(Check.CRAFT, time.nowMs())
@@ -672,6 +681,7 @@ class Runner(
         lastMapBody = bodyOf(result)
         val firstNew = alerts.size
         alerts += combat.update(data, ctx, clock, wallMs())
+        attention.set("fleet", incomingFleetLines(data, ctx, clock, wallMs()), wallMs())
         captureEvidence(firstNew)
         scheduler.done(Check.FLEETS_MAP, time.nowMs())
     }
@@ -863,7 +873,11 @@ class Runner(
             alerts += expertise.update(body, clock, wallMs())
             val deliveries = craftDeliveries + industryDeliveries
             alerts += crewRisk.update(body, placeNames, clock, wallMs(), SupplyDeliveries.arrivalHours(deliveries, clock, wallMs()))
-            if (craftDeliveriesSeen && industryDeliveriesSeen) alerts += supplyOutlook.update(body, deliveries, placeNames, clock, wallMs()) // only once both lists were read: no false "nothing headed there"
+            attention.set("crew", crewRisk.attentionLines(), wallMs())
+            if (craftDeliveriesSeen && industryDeliveriesSeen) { // only once both lists were read: no false "nothing headed there"
+                alerts += supplyOutlook.update(body, deliveries, placeNames, clock, wallMs())
+                attention.set("gap", SupplyOutlook.gapLines(body, deliveries, placeNames, clock, wallMs(), standingCarriers), wallMs())
+            }
             sustainDaysNow = CrewOrganics.daysByPlace(body) ?: sustainDaysNow
             queueStep = stepNo
             true

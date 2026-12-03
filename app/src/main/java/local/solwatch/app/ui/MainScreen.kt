@@ -37,8 +37,12 @@ fun MainScreen(padding: PaddingValues, onOpenSetup: () -> Unit = {}) {
     var history by remember { mutableStateOf<List<StoredAlert>>(emptyList()) }
     val running by Graph.running
     val status by Graph.status
+    var attention by remember { mutableStateOf<Pair<Long, List<local.solwatch.app.watch.AttentionLine>>?>(null) }
     LaunchedEffect(status, running) {
         history = withContext(Dispatchers.IO) { Graph.store(context).recentAlerts(5) }
+        attention = withContext(Dispatchers.IO) {
+            Graph.store(context).loadState(local.solwatch.app.watch.AttentionBoard.STATE)?.let { local.solwatch.app.watch.AttentionParse.parse(it) }
+        }
     }
 
     TopList(padding) {
@@ -70,6 +74,10 @@ fun MainScreen(padding: PaddingValues, onOpenSetup: () -> Unit = {}) {
             }
         }
 
+        attention?.let { (at, lines) ->
+            item(key = "attention") { AttentionCard(lines, at, running) }
+        }
+
         item { Text("Latest alerts (all of them are in the History tab)", style = MaterialTheme.typography.titleMedium) }
         if (history.isEmpty()) item { Text("None yet. Alerts you are sent also appear here, including Silent ones.") }
         items(history, key = { it.id }) { row ->
@@ -93,6 +101,32 @@ internal fun Section(title: String, content: @Composable () -> Unit) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             content()
+        }
+    }
+}
+
+/** Problems that are still true now (crew, supplies, life support, incoming fleets). Empty: one quiet line. */
+@Composable
+private fun AttentionCard(lines: List<local.solwatch.app.watch.AttentionLine>, checkedAtMs: Long, running: Boolean) {
+    val checked = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(checkedAtMs))
+    val tail = if (running) "Checked $checked." else "Last checked $checked. Watching is stopped, so this may be out of date."
+    if (lines.isEmpty()) {
+        Text("All clear: nothing needs attention right now. $tail", style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Needs attention", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+            lines.forEach { l ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(l.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                    Text(l.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
+            Text(tail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
         }
     }
 }

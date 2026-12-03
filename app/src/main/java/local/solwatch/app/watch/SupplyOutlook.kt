@@ -58,6 +58,31 @@ object SupplyDeliveries {
         return out
     }
 
+    /**
+     * Standing routes that carry crew supplies: place id to the ids of vehicles with a stop that loads `crew_supplies` (alone or among
+     * `also`) and a stop at that place. Their timing is not known (a looping vehicle's next arrival is not in the API), so they only ever
+     * add a hint to a warning; they are never counted as a delivery. Seen 3 Dec 2026: a surface train loading 100 t at one place.
+     */
+    fun standingCarriers(industryBody: String): Map<String, List<Long>> {
+        val a = runCatching { JSONObject(industryBody).optJSONObject("industry")?.optJSONArray("vehicles") }.getOrNull() ?: return emptyMap()
+        val out = HashMap<String, MutableList<Long>>()
+        for (i in 0 until a.length()) {
+            val v = a.optJSONObject(i) ?: continue
+            val stops = v.optJSONArray("stops") ?: continue
+            var carries = false
+            val places = ArrayList<String>()
+            for (j in 0 until stops.length()) {
+                val st = stops.optJSONObject(j) ?: continue
+                places += st.optString("placeId", "")
+                val load = st.optJSONObject("load") ?: continue
+                if (load.optString("goodId") == GOODS) carries = true
+                load.optJSONArray("also")?.let { al -> for (k in 0 until al.length()) if (al.optJSONObject(k)?.optString("goodId") == GOODS) carries = true }
+            }
+            if (carries) for (p in places.filter { it.isNotEmpty() }.distinct()) out.getOrPut(p) { ArrayList() } += v.optLong("id")
+        }
+        return out
+    }
+
     /** Place id to real hours until its first delivery lands (deliveries already past are ignored). */
     fun arrivalHours(deliveries: List<Delivery>, clock: GameClock?, nowMs: Long): Map<String, Double> {
         if (clock == null) return emptyMap()
@@ -157,5 +182,44 @@ class SupplyOutlook(private val store: Store? = null, private val marks: List<In
 
         /** A delivery has to bring at least this many days of use (game days) to count as covering the place. */
         const val MIN_DAYS = 3.0
+
+        /**
+         * The places that are in a supplies gap right now, for the "Needs attention" card: crew there, supplies run out within the first mark
+         * (72 hours), and no delivery that lands in time brings enough. Same test as the [supplies_gap] alert, without the memory of marks.
+         */
+        fun gapLines(
+            companyBody: String, deliveries: List<Delivery>, placeNames: Map<String, String>, clock: GameClock?, nowMs: Long,
+            standing: Map<String, List<Long>> = emptyMap(), firstMarkHours: Int = CountdownWatcher.DEFAULT_MARKS.first(),
+        ): List<AttentionLine> {
+            if (clock == null) return emptyList()
+            val arr = runCatching { JSONObject(companyBody).optJSONArray("sustainment") }.getOrNull() ?: return emptyList()
+            val nowDay = clock.gameDayAt(nowMs)
+            val out = ArrayList<AttentionLine>()
+            for (i in 0 until arr.length()) {
+                val p = arr.optJSONObject(i) ?: continue
+                val place = p.optString("placeId", "")
+                val s = p.optJSONObject("supplies")
+                if (place.isEmpty() || p.optDouble("crew", 0.0) <= 0.0 || s == null || s.isNull("netDaysLeft")) continue
+                val days = s.optDouble("netDaysLeft", Double.NaN)
+                if (days.isNaN() || days <= 0.0) continue // at zero: the crew lines
+                val hours = days / clock.timeScale * 24.0
+                if (hours > firstMarkHours) continue
+                val draw = s.optDouble("drawPerDay", 0.0)
+                val outDay = nowDay + days
+                val mine = deliveries.filter { it.placeId == place && it.arriveDay >= nowDay }.sortedBy { it.arriveDay }
+                val inTime = mine.filter { it.arriveDay <= outDay }
+                if (inTime.isNotEmpty() && (draw <= 0.0 || inTime.sumOf { it.qty } >= draw * MIN_DAYS)) continue
+                val where = placeNames[place] ?: GameText.tidy(place)
+                val left = if (hours < 1.0) "under an hour" else "about ${hours.toInt()} h"
+                val why = when {
+                    mine.isEmpty() -> "Nothing is headed there that I can see."
+                    inTime.isEmpty() -> "The first delivery lands after the supplies run out."
+                    else -> "The delivery in time is too small."
+                }
+                val hint = standing[place]?.let { " A standing route carries crew supplies there, but I cannot time it." } ?: ""
+                out += AttentionLine("gap", "Crew supplies running out at $where", "Out in $left. $why$hint")
+            }
+            return out
+        }
     }
 }

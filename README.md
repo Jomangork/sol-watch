@@ -10,7 +10,7 @@ and a plan checker for new colonies.
   updates (you can turn that off in Settings). See [PRIVACY.md](PRIVACY.md).
 * It keeps within the game's rate limit. It is not made, endorsed or supported by the game's team.
 
-Current version: **0.2.4**. Android 7.0 (API 24) or newer.
+Current version: **0.2.5**. Android 7.0 (API 24) or newer.
 
 ## Install
 
