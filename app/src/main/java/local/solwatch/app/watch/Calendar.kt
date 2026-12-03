@@ -33,6 +33,7 @@ data class CompanyDates(
     val suppliesDay: Double? = null,
     /** Until this day the UEG keeps the peace in Earth and Moon space; then fleets may fight there (null = not set). */
     val earthFightDay: Double? = null,
+    val commsLimitDay: Double? = null,
 ) {
     companion object {
         private val RULE_DAY = Regex("(?:^|[a-z])[Rr]ules?(?:Start)?Day$")
@@ -52,7 +53,7 @@ data class CompanyDates(
                     )
                 }
             }
-            return CompanyDates(num(o, "relayBurnInDay"), num(o, "modulePartsDay"), found, bills, num(o, "suppliesDay"), num(o, "earthFightDay"))
+            return CompanyDates(num(o, "relayBurnInDay"), num(o, "modulePartsDay"), found, bills, num(o, "suppliesDay"), num(o, "earthFightDay"), num(o, "commsLimitDay"))
         }
 
         private fun walk(o: JSONObject, prefix: String, level: Int, out: MutableList<Pair<String, Double>>) {
@@ -84,6 +85,13 @@ object Calendar {
      */
     const val LANDING_RULES_DAY = 12590.0
 
+    /**
+     * Fighting opens in Earth and Moon space on this game day (Tue 8 Dec 2026, 20:00 Central). The UEG stood down at 20:00 Central on 1 Dec
+     * and its banner counts 7 real days; the API's earthFightDay was still empty then. the owner read the banner (6d 23h left at 20:38); the hour is
+     * his guess that it started on the hour, so NOT confirmed to the minute. The game's own date, once given, replaces this.
+     */
+    const val EARTH_FIGHT_FALLBACK_DAY = 12639.95
+
     private const val RELAY_START_DAYS = 15
     private const val RELAY_FULL_DAYS = 30
 
@@ -93,6 +101,9 @@ object Calendar {
         powerRulesDay: Double? = null,
         repairs: List<RepairDue> = emptyList(),
         ballot: BallotState? = null,
+        research2: ResearchJob? = null,
+        own: List<OwnDate> = emptyList(),
+        breakIns: BreakIns? = null,
     ): List<CalendarEntry> {
         val out = ArrayList<CalendarEntry>()
         fun add(id: String, day: Double?, kind: String, title: String, sub: String = "", major: Boolean = false, about: String = "", source: String = "") {
@@ -118,6 +129,16 @@ object Calendar {
             source = "Industry check (power.rulesDay)",
         )
 
+        // The game's own date (field earthFightDay) wins when it is given; until then the date worked out from the UEG's red banner is used.
+        val fightFromGame = company?.earthFightDay
+        add(
+            "earth_fight", fightFromGame ?: EARTH_FIGHT_FALLBACK_DAY, "world", "Earth and Moon space: fighting is allowed",
+            "Each attack there costs 25 UEG standing", true,
+            about = "Until this date the UEG keeps the peace in Earth and Moon space. From then fleets may fight there, but each attack costs the attacker 25 UEG standing, " +
+                "unless the target is a terrorist, an outlaw or raiders. Fighting back costs nothing.",
+            source = if (fightFromGame != null) "Company check (field earthFightDay)" else "The UEG's red banner: 7 real days from the stand-down (the API gives no date)",
+        )
+
         if (company != null) {
             val scale = clock.timeScale
             company.relayBurnInDay?.let {
@@ -130,17 +151,13 @@ object Calendar {
                 about = "Until this date the mechanical supplies walkthrough opens on its own (maintenance equipment and industrial consumables became mechanical supplies). The game does not say what changes after it.",
                 source = "Company check (field suppliesDay)",
             )
-            add(
-                "earth_fight", company.earthFightDay, "world", "Earth and Moon space: fighting is allowed",
-                "The UEG stops keeping the peace there", true,
-                about = "Until this date the UEG keeps the peace in Earth and Moon space. From then fleets may fight there.",
-                source = "Company check (field earthFightDay)",
-            )
             add("module_parts", company.modulePartsDay, "world", "New ship module parts", "Modules over the Standard take new parts", true, source = "Company check")
             for ((key, day) in company.ruleDays) {
                 add("rules:$key", day, "world", "New game rule: ${tidyField(key)}", "Rule change found in the game's data", true, source = "Company check (field $key)")
             }
             for (b in company.workBills) {
+                // the same job can also be listed as a yard job ("Ship build done"): keep that one, not a second "Ready" at the same time and place
+                if (yard.any { y -> Math.abs(y.readyDay - b.readyDay) < 0.01 && (placeNames[y.placeId] ?: "").let { n -> n.isNotEmpty() && b.where.contains(n, ignoreCase = true) } }) continue
                 val what = b.what.replaceFirstChar { it.uppercase() }
                 add("build:${b.kind}:${b.ref}:${"%.3f".format(java.util.Locale.ROOT, b.readyDay)}", b.readyDay, "ours", "Ready: $what", b.where, source = "Company check")
             }
@@ -162,6 +179,28 @@ object Calendar {
 
         if (research != null) {
             add("research:${research.techId}", research.completeDay, "ours", "Research done: ${names.name(research.techId)}", "Research", source = "Research check")
+        }
+
+        if (research2 != null) {
+            // the second slot can also hold a failure investigation ("investigation:140"), which is not a technology
+            val what = if (research2.techId.startsWith("investigation")) "Failure investigation done" else "Research done (second slot): ${names.name(research2.techId)}"
+            add("research2:${research2.techId}", research2.completeDay, "ours", what, "Research", source = "Research check (research2)")
+        }
+
+        add(
+            "comms_limit", company?.commsLimitDay, "world", "Comms satellite limit",
+            "Satellites past a company's limit began losing their income", major = false,
+            about = "From this day comms satellites beyond the company limit stopped earning, over 30 real days.",
+            source = "Company check (field commsLimitDay)",
+        )
+
+        // break-in lockouts (`/research` breakIns): the day a station can be tried again
+        breakIns?.lockouts?.forEach { l ->
+            add("breakin:${l.stationId}", l.untilDay, "ours", "${BreakInNames.station(l.stationId)} break-in lockout ends", "Research", source = "Research check (breakIns)")
+        }
+
+        for (o in own) {
+            add("own:${o.id}", o.day, "ours", o.label, "Your own date", source = "Typed by you (game date ${GameDate.format(o.day)})")
         }
 
         for (y in yard) {

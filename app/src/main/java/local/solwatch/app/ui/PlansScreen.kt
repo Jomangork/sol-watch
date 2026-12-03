@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import local.solwatch.app.service.PlansLoader
 import local.solwatch.app.service.PlansResult
+import local.solwatch.app.watch.ChainPlanner
 import local.solwatch.app.watch.Holder
 import local.solwatch.app.watch.KitCatalog
 import local.solwatch.app.watch.KitPlanner
@@ -55,7 +56,7 @@ private fun StepState.word() = when (this) {
 }
 
 @Composable
-private fun PhaseCard(r: PhaseResult, masses: Map<String, Double>, crewLoad: Int, crewPlanned: Int, powerLevel: Int, drawMw: Double, skipped: Boolean, open: Boolean, onToggleOpen: () -> Unit, onToggleSkip: () -> Unit) {
+private fun PhaseCard(r: PhaseResult, masses: Map<String, Double>, crewLoad: Int, crewPlanned: Int, crewNow: Int, powerLevel: Int, drawMw: Double, skipped: Boolean, open: Boolean, onToggleOpen: () -> Unit, onToggleSkip: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.fillMaxWidth().clickable { onToggleOpen() }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -77,10 +78,10 @@ private fun PhaseCard(r: PhaseResult, masses: Map<String, Double>, crewLoad: Int
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (!skipped && crewLoad > 0) Text(
-                    "Crew to run everything up to here at full speed: about $crewLoad (you plan $crewPlanned)." +
-                        if (crewLoad > crewPlanned) " That is more than the crew: refineries and factories run slower, mines are not affected." else "",
+                    "Suggested minimum crew to run everything up to here at full speed: about $crewLoad (you plan $crewPlanned; the plot has $crewNow now)." +
+                        if (crewLoad > maxOf(crewPlanned, crewNow)) " That is more than the crew: refineries and factories run slower, mines are not affected." else "",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (crewLoad > crewPlanned) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (crewLoad > maxOf(crewPlanned, crewNow)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 val remaining = PlanModel.remainingKits(r)
                 if (!skipped && remaining.isNotEmpty()) {
@@ -206,7 +207,16 @@ fun PlansScreen(padding: PaddingValues) {
         val id = chosenId
         if (id == null) null else allPlots.flatMap { s -> s.bodies.flatMap { it.plots } }.firstOrNull { it.id == id }
     }
-    val phases = remember(data, chosenId) { if (chosenId == null) PlanModel.DEFAULT else PlanModel.build(data?.recipes, data?.places, chosenId!!) }
+    // the reads of the chosen place come first: the plan's power uses the crew and a mass driver there, and its output factor is measured there
+    val okReads = (placeResult as? PlansLoader.PlaceResult.Ok)?.reads
+    val planInputs = remember(data, chosenId, okReads, kit.crew) {
+        val id = chosenId
+        val driver = if (id == null) null else PlanModel.driverPower(okReads?.industry, id)
+        val live = if (id == null || okReads == null) null
+        else ChainPlanner.liveMult(ChainPlanner.parse(data?.recipes), okReads.flows, okReads.industry, id)
+        PlanModel.PlanInputs(maxOf(kit.crew, PlanModel.realCrew(okReads?.company, id ?: ""), PlanModel.DEFAULT_CREW), driver?.mw ?: 0.0, driver?.note, live ?: ChainPlanner.MULT)
+    }
+    val phases = remember(data, chosenId, planInputs) { if (chosenId == null) PlanModel.DEFAULT else PlanModel.build(data?.recipes, data?.places, chosenId!!, planInputs) }
     val chosenPath: String? = remember(allPlots, chosenId) {
         val id = chosenId
         if (id == null) null
@@ -214,7 +224,6 @@ fun PlansScreen(padding: PaddingValues) {
     }
 
     // parsed and worked out once per read / choice, not on every redraw (scrolling, opening a phase)
-    val okReads = (placeResult as? PlansLoader.PlaceResult.Ok)?.reads
     val computed = remember(chosen, okReads, kit, phases) {
         if (chosen == null || okReads == null) null
         else {
@@ -283,7 +292,7 @@ fun PlansScreen(padding: PaddingValues) {
             if (notes.isNotEmpty()) item(key = "plan_notes") {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("What this plot cannot make", style = MaterialTheme.typography.titleSmall)
+                        Text("Notes for this plot", style = MaterialTheme.typography.titleSmall)
                         notes.forEach { Text(it) }
                     }
                 }
@@ -300,8 +309,9 @@ fun PlansScreen(padding: PaddingValues) {
                     pr, KitPlanner.masses(data?.goods),
                     results.filter { it.phase.id <= pr.phase.id && it.phase.id !in skipped }.sumOf { PlanModel.staffedLevels(it.phase) },
                     if (kit.crew > 0) kit.crew else 6,
+                    PlanModel.realCrew(okReads?.company, chosenId ?: ""),
                     PlanModel.plantLevelFor(phases, pr.phase),
-                    PlanModel.drawMwUpTo(phases, pr.phase),
+                    PlanModel.drawMwUpTo(phases, pr.phase, planInputs.crew, planInputs.driverMw),
                     pr.phase.id in skipped, pr.phase.id in openPhases,
                     onToggleOpen = { openPhases = if (pr.phase.id in openPhases) openPhases - pr.phase.id else openPhases + pr.phase.id },
                     onToggleSkip = { saveSkipped(if (pr.phase.id in skipped) skipped - pr.phase.id else skipped + pr.phase.id) },

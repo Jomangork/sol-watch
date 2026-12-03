@@ -118,7 +118,7 @@ fun KitPlannerCard(
                 if (settings.crew > 0 || settings.organicT != null) Row {
                     Column(Modifier.weight(1f)) {
                         Text("Organic supplies")
-                        Text(if (settings.organicT != null) "Your typed figure" else "${settings.crew} crew, ${settings.bufferDays} real days, 1.4 kg a person a game day", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (settings.organicT != null) "Your typed figure" else "${settings.crew} crew, ${settings.bufferDays} real days, 1.05 kg a person a game day (0.67 at Tros)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(KitPlanner.t(r.organicT))
                 }

@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Where a calendar entry's data comes from. The book drops a vanished future entry only when its source was actually read. */
-enum class CalendarSource { RULES, COMPANY, RESEARCH, FLEETS, POWER, DEFENSE, FACTIONS }
+enum class CalendarSource { RULES, COMPANY, RESEARCH, FLEETS, POWER, DEFENSE, FACTIONS, OWN }
 
 /**
  * The calendar the user sees. Entries are built fresh from the game's data each time ([Calendar.build]); this book
@@ -120,7 +120,8 @@ class CalendarBook(private val store: Store? = null, private val onChange: () ->
             e.id == "power_rules" -> CalendarSource.POWER
             e.id.startsWith("repair:") -> CalendarSource.DEFENSE
             e.id.startsWith("ballot_") -> CalendarSource.FACTIONS
-            e.id.startsWith("research:") -> CalendarSource.RESEARCH
+            e.id.startsWith("research:") || e.id.startsWith("research2:") || e.id.startsWith("breakin:") -> CalendarSource.RESEARCH
+            e.id.startsWith("own:") -> CalendarSource.OWN
             e.id.startsWith("shiprefit:") || e.id.startsWith("shipbuild:") -> CalendarSource.FLEETS
             else -> CalendarSource.COMPANY
         }

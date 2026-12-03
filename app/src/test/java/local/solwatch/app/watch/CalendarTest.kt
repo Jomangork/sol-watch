@@ -15,7 +15,7 @@ class CalendarTest {
 
     @Test
     fun theLandingRulesAreAlwaysThereWithoutAnyData() {
-        val e = Calendar.build(clock, at(12_100.0), null, null, names).single()
+        val e = Calendar.build(clock, at(12_100.0), null, null, names).single { it.id == "landing_rules" } // the fixed fight date is there too
         assertEquals("landing_rules", e.id)
         assertEquals(12_590.0, e.day, 0.0)
         assertTrue(e.major && e.kind == "world")
@@ -24,7 +24,7 @@ class CalendarTest {
 
     @Test
     fun buildKeepsPassedEntriesBecauseTheBookDecidesWhatStays() {
-        assertEquals(1, Calendar.build(clock, at(12_590.0 + 500.0), null, null, names).size)
+        assertEquals(2, Calendar.build(clock, at(12_590.0 + 500.0), null, null, names).size) // landing rules + the fixed fight date
     }
 
     @Test
@@ -63,7 +63,7 @@ class CalendarTest {
         assertNull(c.relayBurnInDay)
         assertNull(c.modulePartsDay)
         assertTrue(c.workBills.isEmpty())
-        assertEquals(1, Calendar.build(clock, at(12_000.0), c, null, names).size) // just the landing rules
+        assertEquals(2, Calendar.build(clock, at(12_000.0), c, null, names).size) // just the landing rules and the fixed fight date
     }
 
     @Test

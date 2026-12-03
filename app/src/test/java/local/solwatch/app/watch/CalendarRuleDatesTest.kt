@@ -19,12 +19,22 @@ class CalendarRuleDatesTest {
     }
 
     @Test
-    fun a_date_that_is_not_set_gives_no_entry() {
+    fun a_date_that_is_not_set_gives_no_entry_except_the_fight_date_which_has_a_fixed_fallback() {
         val c = CompanyDates.parse("{\"suppliesDay\":12930.9,\"earthFightDay\":null,\"workBills\":[]}")
         assertNull(c.earthFightDay)
-        val ids = Calendar.build(clock, now, c, null, TechNames()).map { it.id }
-        assertTrue(ids.contains("supplies_walkthrough"))
-        assertTrue(!ids.contains("earth_fight"))
+        val list = Calendar.build(clock, now, c, null, TechNames())
+        assertTrue(list.any { it.id == "supplies_walkthrough" })
+        val f = list.first { it.id == "earth_fight" }
+        assertEquals(Calendar.EARTH_FIGHT_FALLBACK_DAY, f.day, 0.0001)
+        assertTrue(f.about.contains("25 UEG standing"))
+        assertTrue(Calendar.build(clock, now, null, null, TechNames()).any { it.id == "earth_fight" }) // even before the company reply is read
+    }
+
+    @Test
+    fun the_games_own_fight_date_replaces_the_fallback() {
+        val c = CompanyDates.parse("{\"earthFightDay\":13500.5,\"workBills\":[]}")
+        val f = Calendar.build(clock, now, c, null, TechNames()).first { it.id == "earth_fight" }
+        assertEquals(13500.5, f.day, 0.0001)
     }
 
     @Test

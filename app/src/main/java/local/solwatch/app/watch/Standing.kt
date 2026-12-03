@@ -12,7 +12,7 @@ import java.util.Locale
  * watched and named. A change smaller than [tolerance] is treated as rounding noise.
  */
 
-data class StandingState(val standing: Map<String, Double>, val uegColony: Double?)
+data class StandingState(val standing: Map<String, Double>, val uegColony: Double?, val uegStanding: Double? = null, val uegTier: String? = null)
 
 object StandingParse {
     /** The `standing` map (faction id to number) and `uegColonyStanding` of a `/factions` reply, or null when there is neither. */
@@ -27,14 +27,18 @@ object StandingParse {
             }
         }
         val ueg = if (o.has("uegColonyStanding") && !o.isNull("uegColonyStanding")) o.optDouble("uegColonyStanding").takeIf { !it.isNaN() } else null
-        if (m.isEmpty() && ueg == null) return null
-        return StandingState(m, ueg)
+        // Update 106: the API now gives our plain UEG standing (-100..+100) and tier (trusted, partner, ally, guardian)
+        val uegNow = if (o.has("uegStanding") && !o.isNull("uegStanding")) o.optDouble("uegStanding").takeIf { !it.isNaN() } else null
+        val tier = if (o.has("uegTier") && !o.isNull("uegTier")) o.optString("uegTier", "").ifEmpty { null } else null
+        if (m.isEmpty() && ueg == null && uegNow == null && tier == null) return null
+        return StandingState(m, ueg, uegNow, tier)
     }
 }
 
 class StandingWatcher(private val tolerance: Double = 0.05) {
     private val last = LinkedHashMap<String, Double>()
     private var seeded = false
+    private var tier: String? = null
 
     private fun name(id: String): String = NAMES[id] ?: GameText.tidy(id)
 
@@ -52,18 +56,33 @@ class StandingWatcher(private val tolerance: Double = 0.05) {
             }
         }
         last.putAll(now)
+        val out = ArrayList<Alert>()
+        s.uegTier?.let { t ->
+            val before = tier
+            if (seeded && before != null && before != t) {
+                val up = TIERS.indexOf(t) > TIERS.indexOf(before)
+                out += Alert(
+                    "ueg_tier", if (up) Priority.LOW else Priority.NORMAL, "UEG tier ${if (up) "rose" else "fell"}: $before to $t",
+                    "Your UEG tier went from $before to $t${s.uegStanding?.let { " (standing ${num(it)})" } ?: ""}.",
+                    clock?.gameDayAt(nowMs) ?: 0.0, nowMs, "ueg_tier:$t:$nowMs", "/factions", "Politics",
+                )
+            }
+            tier = t
+        }
         seeded = true
-        if (drops.isEmpty()) return emptyList()
+        if (drops.isEmpty()) return out
         fun label(id: String) = if (id == UEG_KEY) "UEG colony standing" else "Standing with ${name(id)}"
         val title = if (drops.size == 1) (if (drops[0].first == UEG_KEY) "UEG colony standing fell" else "Standing fell with ${name(drops[0].first)}") else "Faction standing fell"
         val text = drops.joinToString(" ") { (id, a, b) -> "${label(id)} fell from ${num(a)} to ${num(b)} (${num(b - a)})." }
-        return listOf(Alert("standing_drop", Priority.NORMAL, title, text, clock?.gameDayAt(nowMs) ?: 0.0, nowMs, "standing:$nowMs", "/factions", "Politics"))
+        out += Alert("standing_drop", Priority.NORMAL, title, text, clock?.gameDayAt(nowMs) ?: 0.0, nowMs, "standing:$nowMs", "/factions", "Politics")
+        return out
     }
 
-    fun snapshotJson(): String = JSONObject().put("seeded", seeded).put("last", JSONObject().also { o -> last.forEach { (k, v) -> o.put(k, v) } }).toString()
+    fun snapshotJson(): String = JSONObject().put("seeded", seeded).also { o -> tier?.let { o.put("tier", it) } }.put("last", JSONObject().also { o -> last.forEach { (k, v) -> o.put(k, v) } }).toString()
 
     companion object {
         const val UEG_KEY = "ueg_colony"
+        val TIERS = listOf("trusted", "partner", "ally", "guardian")
         private val NAMES = mapOf(
             "concord" to "Concord of Seven", "morningstar" to "Morningstar Aerospace", "wsa" to "Western Space Alliance",
             "zvezda" to "Zvezda Space Directorate", "belt_compact" to "Unified Belter Nation", "mars_republic" to "Mars Republic",
@@ -73,6 +92,7 @@ class StandingWatcher(private val tolerance: Double = 0.05) {
             runCatching {
                 val o = JSONObject(json)
                 w.seeded = o.optBoolean("seeded")
+                w.tier = o.optString("tier", "").ifEmpty { null }
                 o.optJSONObject("last")?.let { m -> for (k in m.keys()) w.last[k] = m.getDouble(k) }
             }
         }

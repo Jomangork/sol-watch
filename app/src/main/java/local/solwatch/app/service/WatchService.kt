@@ -81,6 +81,7 @@ class WatchService : Service() {
         Graph.events.add(System.currentTimeMillis(), "watching started")
         val runner = Runner(
             api, MonotonicTime, { System.currentTimeMillis() }, store, Graph.book(applicationContext), Graph.reminders(applicationContext),
+            ownDates = Graph.ownDates(applicationContext),
             phoneOffline = ::phoneOffline,
             connectionNote = { at, text -> Graph.events.addConnection(at, text) },
         )

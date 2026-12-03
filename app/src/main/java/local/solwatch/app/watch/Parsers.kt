@@ -6,7 +6,7 @@ import org.json.JSONObject
 data class ResearchJob(val techId: String, val startDay: Double, val completeDay: Double, val pace: String)
 
 /** What `/research` tells us: the techs we know and the job in the lab (null when the lab is idle). */
-data class ResearchSnapshot(val known: Set<String>, val job: ResearchJob?)
+data class ResearchSnapshot(val known: Set<String>, val job: ResearchJob?, val job2: ResearchJob? = null, val breakIns: BreakIns? = null)
 
 /** One entry in the research queue (from `/company` `queues[]` where `list == "research"`). */
 data class QueuedTech(val id: Long, val techId: String, val createdDay: Double, val reason: String?)
@@ -38,12 +38,13 @@ object Parsers {
         root.optJSONArray("techs")?.let { arr ->
             for (i in 0 until arr.length()) arr.optString(i, "").takeIf { it.isNotEmpty() }?.let(known::add)
         }
-        val job = root.optJSONObject("research")?.let { r ->
+        fun jobOf(key: String) = root.optJSONObject(key)?.let { r ->
             val id = r.optString("techId", "")
             if (id.isEmpty()) null
             else ResearchJob(id, r.optDouble("startDay"), r.optDouble("completeDay"), r.optString("pace", ""))
         }
-        return ResearchSnapshot(known, job)
+        // research2 is the second research slot (game update 2 Dec 2026); read like the first, null while the slot is empty
+        return ResearchSnapshot(known, jobOf("research"), jobOf("research2"), BreakInParse.parse(root))
     }
 
     /** The research queue, in the game's order, from the `/company` reply. */

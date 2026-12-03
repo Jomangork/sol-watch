@@ -25,6 +25,9 @@ object KitCatalog {
         KitType("fusion", "Fusion plant", listOf("structure" to 40.0, "power_unit" to 20.0, "avionics" to 4.0), "needs its research"),
         KitType("solar", "Solar array level", listOf("power_unit" to 20.0, "structure" to 10.0), "per level"),
         KitType("battery", "Battery bank level", listOf("power_unit" to 100.0), "per level"),
+        // from the advisor's reading of the construction bills, 2026-12-01: a driver level is 60 / 30 / 8; a new greenhouse takes 10 food on top of the standard kit
+        KitType("mass_driver", "Mass driver level", listOf("structure" to 60.0, "power_unit" to 30.0, "avionics" to 8.0), "per level; it keeps drawing power for its last shot"),
+        KitType("greenhouse", "Greenhouse extra (new build)", listOf("food" to 10.0), "10 food on top of the standard kit, new greenhouses only"),
         KitType("bunker", "Bunker", listOf("structure" to 24.0, "power_unit" to 2.0), "up to 4 an outpost"),
         // from the game's code as recorded in the notes around 9 Nov, not re-checked against the newest client build
         KitType("pd_battery", "Point-defense battery", listOf("structure" to 12.0, "power_unit" to 4.0, "sensor_suite" to 2.0, "avionics" to 2.0), "up to 2 an outpost; sensor suites come from an alliance works"),
@@ -99,14 +102,14 @@ data class KitResult(
  *  - Goods: every kit's items times its count, added up per good, with weights from the game's goods list (`massT` a unit);
  *    a good with no weight is counted as 1 t a unit. Defaults when the list was not read: structure 1, power unit 0.5,
  *    avionics 0.2, reactor 5, others 1 (Sampled 2026-11-21).
- *  - Organic supplies: crew times 0.926 kg a game day times 24 game days per real day times the buffer days (glossary).
+ *  - Organic supplies: crew times 1.05 kg a game day (0.67 at Tros) times 24 game days per real day times the buffer days (glossary).
  *  - Mechanical supplies: the typed figure if there is one; else an ESTIMATE of upkeep per level learned from our own sites
  *    (`upkeepPerLevel`, tonnes a game day), times the number of standard kits (taken as one level each), times the buffer.
  *  - Used = pack + already loaded; free = available - used (null when no available figure was typed).
  */
 object KitPlanner {
     private val DEFAULT_MASS = mapOf("structure" to 1.0, "power_unit" to 0.5, "avionics" to 0.2, "reactor" to 5.0)
-    const val KG_PER_PERSON_GAME_DAY = 0.926
+    const val KG_PER_PERSON_GAME_DAY = PowerRules.KG_PER_PERSON_GAME_DAY
     const val FUEL_T_PER_LEVEL_GAME_DAY = 0.01
     const val GAME_DAYS_PER_REAL_DAY = 24.0
 
@@ -123,7 +126,7 @@ object KitPlanner {
         return out
     }
 
-    fun compute(s0: KitSettings, masses: Map<String, Double>, upkeepPerLevel: Double?, catalog: List<KitType> = KitCatalog.ALL): KitResult {
+    fun compute(s0: KitSettings, masses: Map<String, Double>, upkeepPerLevel: Double?, catalog: List<KitType> = KitCatalog.ALL, kgPerPerson: Double = KG_PER_PERSON_GAME_DAY): KitResult {
         val s = s0.clamped()
         fun mass(id: String) = masses[id] ?: DEFAULT_MASS[id] ?: 1.0
         val qty = LinkedHashMap<String, Double>()
@@ -134,7 +137,7 @@ object KitPlanner {
         val goods = qty.map { (g, q) -> GoodLoad(g, q, q * mass(g)) }
         val parts = goods.sumOf { it.tonnes }
         val gameDays = s.bufferDays * GAME_DAYS_PER_REAL_DAY
-        val organic = s.organicT ?: (s.crew * KG_PER_PERSON_GAME_DAY / 1000.0 * gameDays)
+        val organic = s.organicT ?: (s.crew * kgPerPerson / 1000.0 * gameDays)
         val kits = s.count(KitCatalog.STANDARD)
         val (mech, est) = when {
             s.mechanicalT != null -> s.mechanicalT to false

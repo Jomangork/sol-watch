@@ -59,7 +59,7 @@ class KitPlannerTest {
     fun crewIsOptionalAndOrganicUsesTheGlossaryRate() {
         assertEquals(0.0, KitPlanner.compute(KitSettings(), masses, null).organicT, 1e-9)
         // 6 crew * 1.4 kg * 48 game days = 403.2 kg
-        assertEquals(0.266688, KitPlanner.compute(KitSettings(crew = 6, bufferDays = 2), masses, null).organicT, 1e-9)
+        assertEquals(0.3024, KitPlanner.compute(KitSettings(crew = 6, bufferDays = 2), masses, null).organicT, 1e-9)
     }
 
     @Test

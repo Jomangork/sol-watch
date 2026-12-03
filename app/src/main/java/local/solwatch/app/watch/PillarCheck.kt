@@ -40,7 +40,7 @@ data class PillarReport(val placeId: String, val pillars: List<Pillar>) {
  *  - Organic supplies (good id [ORGANIC], crew food): `/company` `sustainment[]` (`crew`, `needed`, `staffing`,
  *    `supplies {held, drawPerDay, madePerDay, netDaysLeft}`). Needed once there is crew.
  * The list of pillars is data (see [PILLAR_IDS]) so a game change to the goods needs a new id here, not a new design.
- * Thresholds are real days left: BAD under [badBelowDays], WARN under [warnBelowDays] (the buffer setting, 1 to 5 days).
+ * Thresholds are real days left: BAD under [badBelowDays] (1), WARN under [warnBelowDays] (3, the game's own amber line).
  * UNKNOWN is used when a needed reply is missing. `timeScale` is game days per real day (24 in the game's clock).
  */
 object PillarCheck {
@@ -68,7 +68,7 @@ object PillarCheck {
 
     fun check(
         placeId: String, industryBody: String?, flowsBody: String?, companyBody: String?,
-        goodNames: Map<String, String> = emptyMap(), timeScale: Double = 24.0, badBelowDays: Double = 1.0, warnBelowDays: Double = 2.0,
+        goodNames: Map<String, String> = emptyMap(), timeScale: Double = 24.0, badBelowDays: Double = 1.0, warnBelowDays: Double = 3.0,
     ): PillarReport {
         val industry = industryBody?.let { runCatching { JSONObject(it) }.getOrNull() }
         val flows = flowsBody?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -197,9 +197,9 @@ object PillarCheck {
         val crewLine = "Crew ${crew.toInt()} of ${needed.toInt()} needed."
         if (s == null) return Pillar("organic", label, PillarState.UNKNOWN, "No supplies figure for this place.", crewLine)
         val held = s.optDouble("held", 0.0)
-        // the game's draw counts adults only: add the children and settlers at the same rate per person (0.926 kg a person a game day, Tros screen)
+        // the game's draw counts adults only: add the children and settlers at the same rate per person (1.05 kg a person a game day, 0.67 at Tros)
         val kids = company.optJSONObject("people")?.optJSONObject(place)?.let { it.optDouble("children", 0.0) + it.optDouble("settlers", 0.0) } ?: 0.0
-        val draw = maxOf(s.optDouble("drawPerDay", 0.0), (crew + kids) * PowerRules.KG_PER_PERSON_GAME_DAY / 1000.0)
+        val draw = maxOf(s.optDouble("drawPerDay", 0.0), (crew + kids) * PowerRules.kgPerPerson(place) / 1000.0)
         val made = s.optDouble("madePerDay", 0.0)
         val net = if (s.isNull("netDaysLeft")) null else (s.opt("netDaysLeft") as? Number)?.toDouble()
         val detail = "$crewLine Held ${t(held)}, eaten ${t(draw)} and made ${t(made)} a game day."

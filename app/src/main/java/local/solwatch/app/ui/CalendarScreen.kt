@@ -60,6 +60,8 @@ fun CalendarScreen(padding: PaddingValues) {
     var openKey by rememberSaveable { mutableStateOf<String?>(null) }
     var topic by rememberSaveable { mutableStateOf(CalendarTopics.ALL) }
     var month by rememberSaveable { mutableStateOf(false) }
+    var addOwn by rememberSaveable { mutableStateOf(false) }
+    var ownVersion by remember { mutableStateOf(0) }
     var monthOffset by rememberSaveable { mutableStateOf(0) }
     var picked by rememberSaveable { mutableStateOf<Long?>(null) } // a day start; null = today
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -108,8 +110,15 @@ fun CalendarScreen(padding: PaddingValues) {
     val later = if (todayCovers) ahead.filter { it.atMs > now + Timeline.WINDOW_MS } else ahead
     val next = remember(entries, now / 60_000) { CalendarTopics.nextMajor(entries, now) }
 
+    if (addOwn) AddOwnDateDialog(entries, now) { added -> addOwn = false; if (added) ownVersion++ }
+
     TopList(padding, listState) {
-        item { Text("Calendar", style = MaterialTheme.typography.headlineMedium) }
+        item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Calendar", style = MaterialTheme.typography.headlineMedium)
+                OutlinedButton(onClick = { addOwn = true }) { Text("Add my date") }
+            }
+        }
         if (next != null) item(key = "next_big") { NextBigCard(next, now) { openKey = CalendarBook.keyOf(next) } }
         item(key = "view_switch") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -176,6 +185,8 @@ fun CalendarScreen(padding: PaddingValues) {
             }
         }
         }
+        item(key = "glance_d7") { GlanceD7Card(entries, now, status) }
+        item(key = "own_dates") { OwnDatesCard(entries, now, ownVersion) { addOwn = true } }
     }
 }
 

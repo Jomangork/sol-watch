@@ -29,6 +29,12 @@ class Runner(
     /** Comes back from the store when it has a saved state (so a restart repeats nothing); a damaged one is ignored. */
     val book: CalendarBook = CalendarBook(store),
     val reminders: ReminderBook = ReminderBook(store),
+    val ownDates: OwnDates = OwnDates(store),
+    val expertise: ExpertiseWatch = ExpertiseWatch(store),
+    val breakInWatch: BreakInWatch = BreakInWatch(store),
+    val research2Watch: Research2Watch = Research2Watch(store),
+    val crewRisk: CrewRisk = CrewRisk(store),
+    val supplyOutlook: SupplyOutlook = SupplyOutlook(store),
     val countdown: CountdownWatcher = store?.let { st ->
         runCatching { st.loadState(STATE_COUNTDOWN)?.let { CountdownWatcher.restore(it) } }.getOrNull()
     } ?: CountdownWatcher(),
@@ -209,6 +215,21 @@ class Runner(
 
     // ---- checks ----
 
+    private var sustainDaysNow: Map<String, Double>? = null
+    private var craftDeliveries: List<Delivery> = emptyList()
+    private var industryDeliveries: List<Delivery> = emptyList()
+    private var craftDeliveriesSeen = false
+    private var industryDeliveriesSeen = false
+    private var uegStandingNow: Double? = null
+    private var uegTierNow: String? = null
+
+    /** The small status the Calendar screen shows (UEG standing, break-ins, Cameron techs still needed). */
+    private fun saveGlance() {
+        val snap = snapshot
+        val miss = snap?.let { s -> BreakInNames.cameronMissing(s.known).map { (names ?: TechNames()).name(it) } } ?: emptyList()
+        runCatching { store?.saveState(GlanceD7.STATE, GlanceD7.json(uegStandingNow, uegTierNow, snap?.breakIns, miss, wallMs())) }
+    }
+
     private fun doResearch() {
         if (!ensureClock(Check.RESEARCH)) return
         ensureNames(Check.RESEARCH)
@@ -219,6 +240,9 @@ class Runner(
             return badData(Check.RESEARCH)
         }
         snapshot = snap
+        alerts += research2Watch.update(snap.job2, names ?: TechNames(), clock, wallMs())
+        alerts += breakInWatch.update(snap.breakIns, clock, wallMs())
+        saveGlance()
         if (result is ApiResult.Ok || queue == null) refreshQueue(Check.RESEARCH)
         feedWatcher()
         scheduler.done(Check.RESEARCH, time.nowMs())
@@ -295,7 +319,12 @@ class Runner(
             ballotNow = b
             alerts += ballotWatch.update(b, clock, wallMs())
         }
-        runCatching { StandingParse.parse(bodyOf(result)) }.getOrNull()?.let { alerts += standingWatch.update(it, clock, wallMs()) }
+        runCatching { StandingParse.parse(bodyOf(result)) }.getOrNull()?.let {
+            alerts += standingWatch.update(it, clock, wallMs())
+            if (it.uegStanding != null) uegStandingNow = it.uegStanding
+            if (it.uegTier != null) uegTierNow = it.uegTier
+            saveGlance()
+        }
         runCatching { HalcyonParse.parse(bodyOf(result)) }.getOrNull()?.let { alerts += halcyonWatch.update(it, clock, wallMs()) }
         alerts += dealsWatch.update(state, placeNames, goods?.mapValues { it.value.name } ?: emptyMap(), clock, wallMs()) { good, place -> stockQtyNow["$place|$good"] }
         scheduler.done(Check.FACTIONS, time.nowMs())
@@ -367,9 +396,10 @@ class Runner(
     private fun updateCalendar() {
         val c = clock ?: return
         val now = wallMs()
-        val built = Calendar.build(c, now, companyDates, snapshot?.job, names ?: TechNames(), yard.items(), unitNames, placeNames, powerRulesDay, hazards.repairsDue(), ballotNow)
+        val built = Calendar.build(c, now, companyDates, snapshot?.job, names ?: TechNames(), yard.items(), unitNames, placeNames, powerRulesDay, hazards.repairsDue(), ballotNow, research2 = snapshot?.job2, own = ownDates.all(), breakIns = snapshot?.breakIns)
         val refreshed = HashSet<CalendarSource>().apply {
             add(CalendarSource.RULES)
+            add(CalendarSource.OWN)
             if (powerRulesDay != null) add(CalendarSource.POWER)
             if (hazardsKnown) add(CalendarSource.DEFENSE)
             if (ballotNow != null) add(CalendarSource.FACTIONS)
@@ -380,6 +410,7 @@ class Runner(
         book.merge(built, now, refreshed)
         alerts += countdown.check(book.visible(), now)
         alerts += reminders.check(book.visible(), now)
+        alerts += ownDates.check(now, c)
     }
 
     private fun doTick() {
@@ -440,7 +471,7 @@ class Runner(
     val stockRun: StockWatcher = restoreOr(STATE_STOCK, { StockWatcher.restore(it) }) { StockWatcher() }
     val siteRun: SiteWatcher = restoreOr(STATE_SITES, { SiteWatcher.restore(it) }) { SiteWatcher() }
     val construction: ConstructionWatcher = restoreOr(STATE_CONSTRUCTION, { ConstructionWatcher.restore(it) }) { ConstructionWatcher() }
-    val companyWatch: CompanyWatcher = restoreOr(STATE_COMPANY, { CompanyWatcher.restore(it) }) { CompanyWatcher() }
+    val companyWatch: CompanyWatcher = restoreOr(STATE_COMPANY, { CompanyWatcher.restore(it) }) { CompanyWatcher() }.also { it.supplyAlerts = false }
     val powerWatch: PowerWatcher = restoreOr(STATE_POWER, { PowerWatcher.restore(it) }) { PowerWatcher() }
     val fleetFlights: TripWatcher = restoreOr(STATE_FLIGHTS, { TripWatcher.restore(it, true) }) { TripWatcher(true) }
     val elevatorCargo: TripWatcher = restoreOr(STATE_ELEVATOR, { TripWatcher.restore(it, false) }) { TripWatcher(false) }
@@ -498,6 +529,8 @@ class Runner(
             return badData(Check.INDUSTRY)
         }
         alerts += storage.update(rooms, placeNames, clock, wallMs(), known.mapValues { it.value.name })
+        industryDeliveries = SupplyDeliveries.fromIndustry(bodyOf(result))
+        industryDeliveriesSeen = true
         runCatching { IndustryParse.stock(bodyOf(result)) }.getOrNull()?.let { lines ->
             stockHoursNow = MyValuesParse.stockHours(lines, clock)
             stockPlacesNow = lines.groupBy({ it.goodId }, { it.placeId }).mapValues { it.value.distinct() }
@@ -530,7 +563,11 @@ class Runner(
         val sites = runCatching { SitesParse.sites(bodyOf(flowsResult)) }.getOrNull() ?: return
         val keeps = runCatching { IndustryParse.keepLimits(bodyOf(result)) }.getOrNull() ?: emptyMap()
         val qty = stock.associate { "${it.placeId}|${it.goodId}" to it.qty }
-        alerts += siteRun.update(sites, keeps, qty, crew, known.mapValues { it.value.name }, placeNames, clock, wallMs())
+        alerts += siteRun.update(sites, keeps, qty, crew, known.mapValues { it.value.name }, placeNames, clock, wallMs()).map { a ->
+            // a stop at a place whose crews walked off the job (Solar News, Clear Sky): say so instead of leaving a puzzling crew reason
+            val note = if (a.kind == "site_stopped") newsWatch.walkOffNote(a.title, wallMs()) else null
+            if (note == null) a else a.copy(text = a.text + "\n" + note)
+        }
     }
 
     private var goods: Map<String, GoodInfo>? = null
@@ -614,6 +651,10 @@ class Runner(
         safeModeNow = data.safeMode
         missionNamesNow = data.missions.associate { it.id to it.name }
         alerts += craft.update(data, myId, clock, wallMs())
+        alerts += CommsLimit.alerts(data.missions, myId, clock, wallMs())
+        alerts += CrewOrganics.alerts(data.missions, myId, sustainDaysNow, placeNames, clock, wallMs())
+        craftDeliveries = SupplyDeliveries.fromCraft(data.missions, myId)
+        craftDeliveriesSeen = true
         scheduler.done(Check.CRAFT, time.nowMs())
         scheduler.clearTimer(Check.CRAFT)
         craft.nextDueMs(wallMs(), clock)?.let { scheduler.setTimer(Check.CRAFT, time.nowMs() + (it - wallMs())) }
@@ -819,6 +860,11 @@ class Runner(
             supplyHoursNow = runCatching { MyValuesParse.supplies(body, clock) }.getOrNull() ?: supplyHoursNow
             companyDates?.let { alerts += construction.update(it.workBills, clock, wallMs()) } // any fresh read of the company counts
             alerts += companyWatch.update(body, placeNames, clock, wallMs())
+            alerts += expertise.update(body, clock, wallMs())
+            val deliveries = craftDeliveries + industryDeliveries
+            alerts += crewRisk.update(body, placeNames, clock, wallMs(), SupplyDeliveries.arrivalHours(deliveries, clock, wallMs()))
+            if (craftDeliveriesSeen && industryDeliveriesSeen) alerts += supplyOutlook.update(body, deliveries, placeNames, clock, wallMs()) // only once both lists were read: no false "nothing headed there"
+            sustainDaysNow = CrewOrganics.daysByPlace(body) ?: sustainDaysNow
             queueStep = stepNo
             true
         } catch (e: JSONException) {

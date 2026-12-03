@@ -25,11 +25,11 @@ data class PackLine(val label: String, val amount: String, val note: String = ""
  * player decides what to compare them with (no automatic comparison with a chosen stock).
  *  - Kit: each building takes 8 structures, 4 power units, 2 avionics (glossary and game build cards; a liquid refinery also
  *    needs 5 t catalyst packs, a power plant has its own kit: not counted here).
- *  - Organic supplies: crew eat about 0.926 kg a person a game day (children count too) (glossary); a game day is 1/24 of a real day.
+ *  - Organic supplies: crew eat about 1.05 kg a person a game day (children count too) (glossary); a game day is 1/24 of a real day.
  *  - Mechanical supplies: the place's current upkeep a game day (from the flows) times the buffer; unknown before the first sites.
  */
 object StartupPack {
-    const val KG_PER_PERSON_GAME_DAY = 0.926
+    const val KG_PER_PERSON_GAME_DAY = PowerRules.KG_PER_PERSON_GAME_DAY
     const val GAME_DAYS_PER_REAL_DAY = 24.0
 
     fun lines(s: PackSettings, upkeepPerGameDay: Double?): List<PackLine> {
@@ -42,7 +42,7 @@ object StartupPack {
             PackLine("Avionics", t(2.0 * p.buildings), "2 for each building"),
             PackLine(
                 "Organic supplies", t(organic),
-                "${p.crew} crew for ${p.bufferDays} real days (0.926 kg a person a game day (children count too))",
+                "${p.crew} crew for ${p.bufferDays} real days (1.05 kg a person a game day (children count too))",
             ),
             PackLine(
                 "Mechanical supplies",

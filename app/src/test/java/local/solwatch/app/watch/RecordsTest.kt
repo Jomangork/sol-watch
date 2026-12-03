@@ -109,6 +109,45 @@ class RecordsTest {
         assertTrue(NewsWatcher.restore("{ nope").update(listOf(news(9, "strike", "Acme hit", me)), me, "Acme", 0).isEmpty())
     }
 
+    private val walk = "Crews at Acme’s Uruk Sulcus outpost walked off the job in support of Clear Sky. Its output stops until 2034-02-07."
+
+    @Test
+    fun aWalkOffAtOurOutpostIsAnnouncedAndRememberedForTheSiteStoppedAlert() {
+        val w = NewsWatcher()
+        w.update(listOf(news(1, "raid", "x")), me, "Acme", 1_000)
+        val out = w.update(listOf(news(2, "clear_sky", walk, me)), me, "Acme", 2_000)
+        assertEquals("Crews walked off the job", out.single().title)
+        val note = w.walkOffNote("Mine (Anorthite) stopped at Uruk Sulcus", 3_000)!!
+        assertTrue(note, note.contains("2034-02-07") && note.contains("not a supply problem"))
+        assertEquals(null, w.walkOffNote("Mine stopped at Elsewhere", 3_000))
+        assertEquals(null, w.walkOffNote("Mine stopped at Uruk Sulcus", 2_000 + NewsWatcher.WALK_OFF_KEEP_MS + 1)) // a day later it is no longer the explanation
+    }
+
+    @Test
+    fun aWalkOffSeenAtTheFirstLookIsRememberedAndSurvivesARestart() {
+        val w = NewsWatcher()
+        assertTrue(w.update(listOf(news(5, "clear_sky", walk, me)), me, "Acme", 1_000).isEmpty()) // silent first look
+        val back = NewsWatcher.restore(w.snapshotJson())
+        assertTrue(back.walkOffNote("stopped at Uruk Sulcus", 2_000) != null)
+    }
+
+    @Test
+    fun otherCompaniesWalkOffsAndSegmentAnnouncementsAreNotAboutUs() {
+        val w = NewsWatcher()
+        w.update(listOf(news(1, "raid", "x")), me, "Acme", 0)
+        val other = "Crews at Other’s Argadnel outpost walked off the job in support of Clear Sky."
+        val out = w.update(
+            listOf(
+                news(2, "clear_sky", other, 9),
+                news(3, "segment", "Acme announced a 1% tax and \$5M entry permits in Areostationary orbit.", me),
+                news(4, "segment", "Acme’s claim on High Nemesis orbit lapsed because nobody is left there.", me),
+            ),
+            me, "Acme", 0,
+        )
+        assertEquals(listOf("Claim lapsed"), out.map { it.title })
+        assertEquals(null, w.walkOffNote("stopped at Argadnel", 1))
+    }
+
     @Test
     fun realSavedRepliesParse() {
         val base = File("../../../api-samples")

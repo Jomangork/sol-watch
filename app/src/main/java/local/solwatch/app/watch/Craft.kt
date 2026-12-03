@@ -9,6 +9,12 @@ data class CraftMission(
     val id: Long, val companyId: Long, val name: String, val status: String, val destinationId: String,
     val launchDay: Double, val arriveDay: Double, val endDay: Double, val outcome: String, val rangeQueued: Boolean,
     val launchRegion: String,
+    val payloadId: String = "",
+    /** The site a crew or supplies mission is for (`siteId`, e.g. "io/outpost1"); empty when none. */
+    val siteId: String = "",
+    val crew: Int = 0,
+    /** Tonnes of `crew_supplies` in the cargo. */
+    val suppliesQty: Double = 0.0,
 )
 
 /** What `/craft` says that the watcher uses. Losses and capsules stay as raw items (capsules have never been seen). */
@@ -33,6 +39,10 @@ object CraftParse {
                     m.optString("status", ""), m.optString("destinationId", ""),
                     day(m, "launchDay"), day(m, "arriveDay"), day(m, "endDay"), m.optString("outcome", "").let { if (it == "null") "" else it },
                     m.optBoolean("rangeQueued"), m.optString("launchRegion", "").let { if (it == "null") "" else it },
+                    m.optString("payloadId", "").let { if (it == "null") "" else it },
+                    m.optString("siteId", "").let { if (it == "null") "" else it },
+                    m.optInt("crew", 0),
+                    m.optJSONObject("cargo")?.optDouble("crew_supplies", 0.0)?.takeIf { !it.isNaN() } ?: 0.0,
                 )
             }
         }

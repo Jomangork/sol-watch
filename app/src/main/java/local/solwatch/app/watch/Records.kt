@@ -116,10 +116,34 @@ object NewsParse {
 class NewsWatcher {
     private var seeded = false
     private var lastId = 0L
+    /** Places where our crews walked off the job (Clear Sky): place name to (the "output stops until" date, when we saw the line). */
+    private val walkOffs = LinkedHashMap<String, Pair<String, Long>>()
+
+    /** The line for a "site stopped" alert at a place whose crews walked off the job lately, or null. [title] is the alert title ("... stopped at <place>"). */
+    fun walkOffNote(title: String, nowMs: Long): String? {
+        val hit = walkOffs.entries.lastOrNull { nowMs - it.value.second <= WALK_OFF_KEEP_MS && title.contains(it.key, ignoreCase = true) } ?: return null
+        val until = hit.value.first.takeIf { it.isNotEmpty() }?.let { " Its output stops until $it." } ?: ""
+        return "The crews there walked off the job in support of Clear Sky (Solar News).$until This is not a supply problem."
+    }
+
+    private fun noteWalkOffs(rows: List<NewsRow>, myId: Long?, myName: String?, nowMs: Long) {
+        walkOffs.entries.removeAll { nowMs - it.value.second > WALK_OFF_KEEP_MS }
+        for (r in rows.sortedBy { it.id }) {
+            if (!r.text.contains("walked off the job")) continue
+            if (!(r.companyId == myId || (!myName.isNullOrBlank() && r.text.contains(myName)))) continue
+            val place = WALK_PLACE.find(r.text)?.groupValues?.get(1)?.trim()?.removeSuffix(" outpost")?.removeSuffix(" station")?.removeSuffix(" base")?.removeSuffix(" colony")?.trim() ?: continue
+            if (place.isEmpty()) continue
+            val until = WALK_UNTIL.find(r.text)?.groupValues?.get(1) ?: ""
+            walkOffs.remove(place)
+            walkOffs[place] = until to nowMs
+            while (walkOffs.size > 20) walkOffs.remove(walkOffs.keys.first())
+        }
+    }
 
     /** [myName] may be unknown (null): then only lines tagged with our company id count. */
     fun update(rows: List<NewsRow>, myId: Long?, myName: String?, nowMs: Long): List<Alert> {
         if (myId == null || rows.isEmpty()) return emptyList()
+        noteWalkOffs(rows, myId, myName, nowMs)
         val newest = rows.maxOf { it.id }
         if (!seeded) {
             seeded = true
@@ -129,6 +153,7 @@ class NewsWatcher {
         val out = ArrayList<Alert>()
         for (r in rows.filter { it.id > lastId }.sortedBy { it.id }) {
             val title = TITLES[r.kind] ?: continue
+            if (r.kind == "segment" && !r.text.contains("lapsed")) continue // other segment news is tax and permit announcements
             val named = r.companyId == myId || (!myName.isNullOrBlank() && r.text.contains(myName))
             if (!named) continue
             out += Alert(
@@ -140,7 +165,9 @@ class NewsWatcher {
         return out.take(MAX_PER_LOOK)
     }
 
-    fun snapshotJson(): String = JSONObject().put("seeded", seeded).put("lastId", lastId).toString()
+    fun snapshotJson(): String = JSONObject().put("seeded", seeded).put("lastId", lastId).put(
+        "walk", JSONArray().also { a -> walkOffs.forEach { (p, v) -> a.put(JSONObject().put("p", p).put("u", v.first).put("t", v.second)) } },
+    ).toString()
 
     companion object {
         const val MAX_PER_LOOK = 6
@@ -152,13 +179,21 @@ class NewsWatcher {
             "colony_evacuated" to "Colony evacuated",
             "launch_failure" to "Launch failed",
             "project_honor" to "Project honour",
+            "clear_sky" to "Crews walked off the job",
+            "segment" to "Claim lapsed",
         )
+        const val WALK_OFF_KEEP_MS = 24L * 3_600_000L
+        private val WALK_PLACE = Regex("[’']s (.+?) walked off")
+        private val WALK_UNTIL = Regex("until ([0-9]{4}-[0-9]{2}-[0-9]{2})")
 
         fun restore(json: String): NewsWatcher = NewsWatcher().also { w ->
             runCatching {
                 val o = JSONObject(json)
                 w.seeded = o.optBoolean("seeded")
                 w.lastId = o.optLong("lastId")
+                o.optJSONArray("walk")?.let { a ->
+                    for (i in 0 until a.length()) a.getJSONObject(i).let { e -> w.walkOffs[e.getString("p")] = e.optString("u") to e.optLong("t") }
+                }
             }
         }
     }

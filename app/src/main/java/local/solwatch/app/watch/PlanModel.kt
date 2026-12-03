@@ -61,7 +61,7 @@ class PlanFacts(
             val perLevel = if (lvlSum > 0) upSum / lvlSum else null
             val crewNow = rows(com, "sustainment").firstOrNull { it.optString("placeId") == placeId }?.optDouble("crew", 0.0) ?: 0.0
             val gameDays = kit.bufferDays * KitPlanner.GAME_DAYS_PER_REAL_DAY
-            val organicTarget = kit.organicT ?: (maxOf(crewNow, kit.crew.toDouble(), 6.0) * KitPlanner.KG_PER_PERSON_GAME_DAY / 1000.0 * gameDays)
+            val organicTarget = kit.organicT ?: (maxOf(crewNow, kit.crew.toDouble(), 6.0) * PowerRules.kgPerPerson(placeId) / 1000.0 * gameDays)
             val mechTarget = kit.mechanicalT ?: upkeep?.let { it * gameDays } ?: perLevel?.let { it * maxOf(1, kit.count(KitCatalog.STANDARD)) * gameDays }
             val fissionNow = plants.filter { it.kind == "fission" }.sumOf { it.level }
             val fuelTarget = maxOf(fissionNow, kit.count("fission"), 1) * KitPlanner.FUEL_T_PER_LEVEL_GAME_DAY * gameDays
@@ -147,7 +147,7 @@ object PlanModel {
                 )),
                 Stage("Supplies", listOf(
                     Step("Mechanical supplies holding up", Cond.PillarOk("mechanical"), hint = "Every site eats mechanical supplies each day. Ship some, or build the mechanical supplies refinery or factory (listed below under Upkeep goods, with what feeds it)."),
-                    Step("Organic supplies holding up", Cond.PillarOk("organic"), hint = "Crew eat organic supplies (about 0.926 kg a person a game day (children count too)). Ship them with the crew, or build a greenhouse refinery."),
+                    Step("Organic supplies holding up", Cond.PillarOk("organic"), hint = "Crew eat organic supplies (about 1.05 kg a person a game day (children count too)). Ship them with the crew, or build a greenhouse refinery."),
                 )),
             ),
         ),
@@ -180,12 +180,24 @@ object PlanModel {
     /**
      * Power. A fission plant level makes 10 MW (glossary). What the sites draw, per built level (checked against the game's own
      * Power card of two colonies, 2026-11-22): mine 2 MW, refinery 5 MW, factory 3 MW; people 0.01 MW each. Life support is
-     * about 0.3 MW for a small crew (the in-game card). A fusion level makes 50 MW (kit 40 structures, 20 power units, 4 avionics;
+     * people only (0.01 MW each: the Power card's "Life support" line is the crew's own draw; the earlier 0.3 MW was about 30 people).
+     * A mass driver keeps drawing power for its last shot (tonnes x 0.4 / 24 MW). A fusion level makes 50 MW (kit 40 structures, 20 power units, 4 avionics;
      * needs the fusion_torch_drive research; its fuel is NOT verified). All of this is the app's own sum, not a figure the game gives.
      */
     const val PLANT_MW = 10.0
     const val FUSION_MW = 50.0
-    const val LIFE_SUPPORT_MW = 0.3
+    /** The crew a plan assumes before the player types one (a Colony start lands 6). */
+    const val DEFAULT_CREW = 6
+
+    /** The crew really at the place now, from the company's sustainment rows (0 when not read or none there). */
+    fun realCrew(companyBody: String?, placeId: String): Int {
+        val a = companyBody?.let { runCatching { JSONObject(it) }.getOrNull() }?.optJSONArray("sustainment") ?: return 0
+        for (i in 0 until a.length()) {
+            val m = a.optJSONObject(i) ?: continue
+            if (m.optString("placeId") == placeId) return Math.round(m.optDouble("crew", 0.0)).toInt()
+        }
+        return 0
+    }
     const val MW_MINE = PowerRules.MW_MINE
     const val MW_REFINERY = PowerRules.MW_REFINERY
     const val MW_FACTORY = PowerRules.MW_FACTORY
@@ -202,8 +214,31 @@ object PlanModel {
         when (c?.kind) { "mine" -> c.level * MW_MINE; "refinery" -> c.level * MW_REFINERY; "factory" -> c.level * MW_FACTORY; else -> 0.0 }
     }
 
-    /** Draw in MW once [p] is done: life support plus every site level up to and including [p]. */
-    fun drawMwUpTo(phases: List<Phase>, p: Phase): Double = LIFE_SUPPORT_MW + phases.filter { it.id <= p.id }.sumOf { phaseMw(it) }
+    /** Fission levels that cover [mw] with a margin: one level more once the draw is a level or more (a smaller draw already has spare in its one level). */
+    fun plantLevelsWithMargin(mw: Double): Int = plantLevelsForMw(mw) + if (mw >= PLANT_MW) 1 else 0
+
+    /** Draw in MW once [p] is done: the crew's power, a mass driver's last shot, and every site level up to and including [p]. */
+    fun drawMwUpTo(phases: List<Phase>, p: Phase, crew: Int = DEFAULT_CREW, driverMw: Double = 0.0): Double =
+        crew * PowerRules.MW_PER_PERSON + driverMw + phases.filter { it.id <= p.id }.sumOf { phaseMw(it) }
+
+    /** What the plan can read about mass drivers at a place: power now (from `lastLaunchT`, however old) and a note when it is not counted. */
+    class DriverPower(val mw: Double, val note: String?)
+
+    /** `/industry` `surface.drivers[]` at [placeId]. Null when there is no driver there. Asgard-style drivers that never fired read 0 tonnes. */
+    fun driverPower(industryBody: String?, placeId: String): DriverPower? {
+        val arr = industryBody?.let { runCatching { JSONObject(it).optJSONObject("surface")?.optJSONArray("drivers") }.getOrNull() } ?: return null
+        var found = false
+        var mw = 0.0
+        for (i in 0 until arr.length()) {
+            val d = arr.optJSONObject(i) ?: continue
+            if (d.optString("placeId") != placeId) continue
+            found = true
+            mw += PowerRules.driverMw(d.optDouble("lastLaunchT", 0.0))
+        }
+        if (!found) return null
+        val note = if (mw <= 0.0) "A mass driver here has not fired yet: driver power is not counted. It will add about ${String.format(Locale.ROOT, "%.1f", PowerRules.driverMw(1000.0))} MW for every 1,000 t a day it fires." else null
+        return DriverPower(mw, note)
+    }
 
     /** Every level this phase builds, mines included: they all draw power. */
     fun siteLevels(p: Phase): Int = p.stages.flatMap { it.steps }.sumOf { (it.cond as? Cond.Site)?.level ?: 0 }
@@ -240,49 +275,85 @@ object PlanModel {
      *    each at the level that feeds a level-1 factory. A building already needed by Phase 1 stays in Phase 1.
      *  - Phase 3 (local industry) is what is left: the other deposits of the plot, as level-1 mines.
      */
-    fun build(recipesBody: String?, placesBody: String?, placeId: String): List<Phase> {
+    /** What the plan takes besides the game's recipes and places: the crew, a mass driver's power, a note about it, and the output factor read live at the place. */
+    data class PlanInputs(val crew: Int = DEFAULT_CREW, val driverMw: Double = 0.0, val driverNote: String? = null, val mult: Double = ChainPlanner.MULT)
+
+    /** Fission levels the fuel is sized for on the first pass; a second pass uses the plan's own number when it is higher. */
+    private const val FUEL_SIZING_LEVELS = 8
+
+    fun build(recipesBody: String?, placesBody: String?, placeId: String, inputs: PlanInputs = PlanInputs()): List<Phase> {
         val recipes = ChainPlanner.parse(recipesBody)
         if (recipes.isEmpty()) return DEFAULT
         val dep = ChainPlanner.deposits(placesBody, placeId)
         if (dep.isEmpty()) return DEFAULT
+        val first = buildWith(recipes, dep, placesBody, placeId, inputs, FUEL_SIZING_LEVELS)
+        val need = first.maxOf { plantLevelFor(first, it) }
+        return if (need > FUEL_SIZING_LEVELS) buildWith(recipes, dep, placesBody, placeId, inputs, need) else first
+    }
+
+    /** "Name, Name have the deposit: ..." for refined goods this plot cannot make because a raw ore has no deposit here. */
+    private fun receivedNote(shipped: List<ShippedInput>, placesBody: String?, placeId: String): String? {
+        val refined = shipped.filter { it.missingRaw != null }
+        if (refined.isEmpty()) return null
+        return refined.joinToString(" ") { s ->
+            val raw = s.missingRaw!!
+            val who = ChainPlanner.neighboursWith(placesBody, placeId, raw)
+            val tail = if (who.isEmpty()) "no other plot on this body has it, so ship ${nice(s.good).lowercase()} in."
+            else "${who.joinToString(", ")} ${if (who.size == 1) "has" else "have"} it: ask for the refined ${nice(s.good).lowercase()} by rail."
+            "${nice(s.good)}: this plot has no deposit of ${nice(raw).lowercase()}, so it gets it from elsewhere; $tail"
+        }
+    }
+
+    private fun buildWith(recipes: List<ChainPlanner.Recipe>, dep: Map<String, Int>, placesBody: String?, placeId: String, inputs: PlanInputs, fuelLevels: Int): List<Phase> {
+        val mult = inputs.mult
 
         // phase 1 goals: take the first route that needs nothing shipped
         val notes1 = ArrayList<String>()
         val goals1 = ArrayList<ChainGoal>()
         val mechRoutes = listOf(ChainGoal("supplies", "refinery", 1), ChainGoal("supplies", "factory", 1))
-        val mechOk = mechRoutes.firstOrNull { ChainPlanner.chain(recipes, dep, listOf(it)).shipped.isEmpty() }
+        val mechOk = mechRoutes.firstOrNull { ChainPlanner.chain(recipes, dep, listOf(it), mult = mult).shipped.isEmpty() }
         if (mechOk != null) goals1 += mechOk else {
-            val best = mechRoutes.map { it to ChainPlanner.chain(recipes, dep, listOf(it)).shipped }.minByOrNull { it.second.size }
-            val lacks = best?.second?.joinToString(", ") { nice(it.good).lowercase() } ?: "inputs"
-            notes1 += "Mechanical supplies cannot be made here: this plot has no deposit of $lacks, which every route needs. They have to be shipped in for good."
+            val best = mechRoutes.map { it to ChainPlanner.chain(recipes, dep, listOf(it), mult = mult).shipped }.minByOrNull { it.second.size }
+            val lacks = best?.second?.joinToString(", ") { nice(it.missingRaw ?: it.good).lowercase() } ?: "inputs"
+            val who = best?.second?.mapNotNull { it.missingRaw }?.flatMap { ChainPlanner.neighboursWith(placesBody, placeId, it) }?.distinct().orEmpty()
+            notes1 += "Mechanical supplies cannot be made here: this plot has no deposit of $lacks, which every route needs. " +
+                (if (who.isEmpty()) "They have to be shipped in for good." else "${who.joinToString(", ")} on this body can send what it makes by rail; otherwise ship them in.")
         }
-        val fuelGoal = ChainGoal("nuclear_fuel", "refinery", 1)
-        val fuelChain = ChainPlanner.chain(recipes, dep, listOf(fuelGoal))
+        // the fuel need is what the fission plants burn (0.01 t a level a game day), not what a level-1 refinery makes flat out
+        val fuelGoal = ChainGoal("nuclear_fuel", "refinery", 1, perDay = fuelLevels * KitPlanner.FUEL_T_PER_LEVEL_GAME_DAY)
+        val fuelChain = ChainPlanner.chain(recipes, dep, listOf(fuelGoal), mult = mult)
         if (recipes.any { it.output == "nuclear_fuel" && it.where == "surface" } && fuelChain.shipped.isEmpty()) goals1 += fuelGoal else {
-            val lacks = fuelChain.shipped.joinToString(" and ") { nice(it.good).lowercase() }.ifEmpty { "kreep" }
-            notes1 += "Nuclear fuel cannot be made here: this plot has no deposit of $lacks, which the fuel refinery needs. Fuel has to be shipped in for good (the Kit planner counts it)."
+            val lacks = fuelChain.shipped.joinToString(" and ") { nice(it.missingRaw ?: it.good).lowercase() }.ifEmpty { "kreep" }
+            val who = fuelChain.shipped.mapNotNull { it.missingRaw ?: it.good }.flatMap { ChainPlanner.neighboursWith(placesBody, placeId, it) }.distinct()
+            notes1 += "Nuclear fuel cannot be made here: this plot has no deposit of $lacks, which the fuel refinery needs. " +
+                (if (who.isEmpty()) "Fuel has to be shipped in for good (the Kit planner counts it)." else "${who.joinToString(", ")} on this body can make it and send it by rail; otherwise ship it in (the Kit planner counts it).")
         }
         val orgGoal = ChainGoal("crew_supplies", "refinery", 1, "greenhouse")
-        val orgChain = ChainPlanner.chain(recipes, dep, listOf(orgGoal))
+        val orgChain = ChainPlanner.chain(recipes, dep, listOf(orgGoal), mult = mult)
         if (recipes.any { it.output == "crew_supplies" && it.variant == "greenhouse" && it.where == "surface" } && orgChain.shipped.isEmpty()) goals1 += orgGoal else {
-            val lacks = orgChain.shipped.joinToString(" and ") { nice(it.good).lowercase() }.ifEmpty { "the greenhouse inputs" }
-            notes1 += "Organic supplies cannot be made here: the greenhouse needs volatiles and water ice and this plot has no deposit of $lacks. Crew food has to be shipped in (as food or organic supplies); the Kit planner counts it. Another of our plots with a greenhouse, volatiles and water ice can send it over a rail."
+            val lacks = orgChain.shipped.joinToString(" and ") { nice(it.missingRaw ?: it.good).lowercase() }.ifEmpty { "the greenhouse inputs" }
+            val who = orgChain.shipped.mapNotNull { it.missingRaw ?: it.good }.flatMap { ChainPlanner.neighboursWith(placesBody, placeId, it) }.distinct()
+            notes1 += "Organic supplies cannot be made here: the greenhouse needs volatiles and water ice and this plot has no deposit of $lacks. " +
+                (if (who.isEmpty()) "Crew food has to be shipped in (as food or organic supplies); the Kit planner counts it. Another of our plots with a greenhouse, volatiles and water ice can send it over a rail."
+                else "${who.joinToString(", ")} on this body can send it by rail; otherwise ship crew food in (the Kit planner counts it).")
         }
         val goals2 = listOf(ChainGoal("structure", "factory", 1), ChainGoal("power_unit", "factory", 1), ChainGoal("avionics", "factory", 1))
         // the factory route for mechanical supplies would pull a whole avionics chain into Phase 1: ship the little avionics it needs instead
         val shipAvionics = mechOk?.plant == "factory"
-        val chain1 = ChainPlanner.chain(recipes, dep, goals1, if (shipAvionics) setOf("avionics") else emptySet())
-        val all = ChainPlanner.chain(recipes, dep, goals1 + goals2)
+        val chain1 = ChainPlanner.chain(recipes, dep, goals1, if (shipAvionics) setOf("avionics") else emptySet(), mult)
+        val all = ChainPlanner.chain(recipes, dep, goals1 + goals2, mult = mult)
         val levelOf = all.nodes.associateBy { it.kind + "|" + it.good }
         fun finalNode(n: ChainNode) = levelOf[n.kind + "|" + n.good] ?: n
         val keys1 = chain1.nodes.map { it.kind + "|" + it.good }.toSet()
         val nodes1 = chain1.nodes // the texts of Phase 1 steps say what they feed within Phase 1; the level is the largest any phase asks of it (see finalNode)
         val nodes2 = all.nodes.filter { (it.kind + "|" + it.good) !in keys1 }
         val notes2 = ArrayList<String>()
-        if (all.shipped.isNotEmpty()) notes2 += "No deposit here for " + all.shipped.joinToString(", ") { nice(it.good).lowercase() } +
+        receivedNote(all.shipped, placesBody, placeId)?.let { notes2 += it }
+        val rawShipped = all.shipped.filter { it.missingRaw == null }
+        if (rawShipped.isNotEmpty()) notes2 += "No deposit here for " + rawShipped.joinToString(", ") { nice(it.good).lowercase() } +
             ": what is made from it has to be shipped in, so the kit parts cannot all be made here."
 
-        if (all.shipped.any { it.good == "lithium_salts" }) notes2 += "Lithium: the power unit factory takes 0.02 t of lithium per unit (about 116 kg a day at level 1). About 100 t lasts roughly 36 real days; a plot that makes lithium can send it over a rail."
+        if (all.shipped.any { (it.missingRaw ?: it.good) == "lithium_salts" }) notes2 += "Lithium: the power unit factory takes 0.02 t of lithium per unit (about 116 kg a day at level 1). About 100 t lasts roughly 36 real days; a plot that makes lithium can send it over a rail."
         if (shipAvionics) notes1 += "The supplies factory eats avionics (0.12 a day at level 1) and stops when the stock runs out, so mechanical upkeep only sustains itself once the avionics chain (aluminium, copper, rare earths, platinum) is built: do not leave it for the kit phase."
 
         val usedGoods = (nodes1 + nodes2).filter { it.kind == "mine" }.map { it.good }.toSet()
@@ -295,9 +366,9 @@ object PlanModel {
             stages = p1.stages + stagesFor("Upkeep goods", nodes1.map(::finalNode)) { n ->
                 if (shipAvionics && n.kind == "factory" && n.good == "supplies") " Needs avionics (0.005 t for each t made): ship a small stock now; Phase 2 builds the avionics factory." else ""
             },
-            notes = notes1,
+            notes = notes1 + listOfNotNull(inputs.driverNote),
         )
-        val kitKeys = ChainPlanner.chain(recipes, dep, goals2).nodes.map { it.kind + "|" + it.good }.toSet()
+        val kitKeys = ChainPlanner.chain(recipes, dep, goals2, mult = mult).nodes.map { it.kind + "|" + it.good }.toSet()
         val reused = nodes1.filter { (it.kind + "|" + it.good) in kitKeys }.map(::finalNode)
         val reusedText = if (reused.isEmpty()) "" else " Already listed in Phase 1 for this plot and also feeding the kit parts: " +
             reused.joinToString(", ") { "${nice(it.good).lowercase()} ${it.kind} (level ${it.level})" } + "."
@@ -309,7 +380,7 @@ object PlanModel {
             3, "Local industry", "What is left of the plot's deposits, for export or later use.",
             if (extra.isEmpty()) emptyList() else listOf(Stage("Other deposits", extra.map { stepFor(it) }.take(MAX_STEPS))),
         )
-        return withPower(listOf(BASE[0], phase1, phase2, phase3, BASE[4]))
+        return withPower(listOf(BASE[0], phase1, phase2, phase3, BASE[4]), inputs.crew, inputs.driverMw)
     }
 
     /**
@@ -317,13 +388,13 @@ object PlanModel {
      * asks for the plant levels that cover every level built up to and including it. Phase 0 also holds the fuel for what
      * Phase 1 will run, since the fuel refinery is only built in Phase 1.
      */
-    fun withPower(phases: List<Phase>): List<Phase> {
-        var cumulative = LIFE_SUPPORT_MW
+    fun withPower(phases: List<Phase>, crew: Int = DEFAULT_CREW, driverMw: Double = 0.0): List<Phase> {
+        var cumulative = crew * PowerRules.MW_PER_PERSON + driverMw
         var have = 0
         val levels = HashMap<Int, Int>()
         for (p in phases) {
             cumulative += phaseMw(p)
-            levels[p.id] = maxOf(have, plantLevelsForMw(cumulative))
+            levels[p.id] = maxOf(have, plantLevelsWithMargin(cumulative))
             have = levels[p.id]!!
         }
         fun fuelStep(s: Step) = if (s.cond is Cond.Supply && s.cond.goodId == "nuclear_fuel") s.copy(
@@ -401,7 +472,8 @@ object PlanModel {
                 val m = f.sites.filter { it.kind == c.kind && it.goodId == c.goodId }
                 val lvl = m.maxOfOrNull { it.level } ?: 0
                 val b = m.mapNotNull { it.building }.maxOrNull()
-                res(lvl >= c.level, b != null && b >= c.level, "Level $lvl, need ${c.level}." + if (b != null && lvl < c.level) " Level $b is being built." else "")
+                val r = res(lvl >= c.level, b != null && b >= c.level, "Level $lvl, need ${c.level}." + if (b != null && lvl < c.level) " Level $b is being built." else "")
+                r.copy(left = maxOf(1, c.level - lvl)) // every level off Earth costs one standard kit, so count the levels still to add
             }
             is Cond.Plant -> {
                 val m = f.plants.filter { it.kind == c.kind }

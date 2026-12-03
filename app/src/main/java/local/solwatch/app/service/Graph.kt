@@ -303,6 +303,12 @@ object Graph {
             (if (parsed.savedMs > 0) " (backup made ${local.solwatch.app.ui.TimeText.stamp(parsed.savedMs)})." else ".")
     }
 
+    private var ownDatesBook: local.solwatch.app.watch.OwnDates? = null
+
+    /** The one list of the user's own dates, shared by the service (fires them) and the Calendar screen (adds and removes them). */
+    @Synchronized
+    fun ownDates(context: Context): local.solwatch.app.watch.OwnDates = ownDatesBook ?: local.solwatch.app.watch.OwnDates(store(context)).also { ownDatesBook = it }
+
     private var reminderBook: ReminderBook? = null
 
     /** The one set of calendar reminders, shared by the service (fires them) and the screen (sets them). */

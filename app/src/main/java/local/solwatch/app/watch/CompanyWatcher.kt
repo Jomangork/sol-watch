@@ -22,6 +22,9 @@ class CompanyWatcher(private val marksHours: List<Int> = CountdownWatcher.DEFAUL
     /** place -> index of the last supply mark handled (-1 = none). */
     private val supply = LinkedHashMap<String, Int>()
 
+    /** Off in the app since 0.2.3d10: [SupplyOutlook] says the same with delivery knowledge. Still on by default (tests, other users of the class). */
+    var supplyAlerts: Boolean = true
+
     fun update(body: String, placeNames: Map<String, String>, clock: GameClock?, nowMs: Long): List<Alert> {
         val o = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
         if (clock == null) return emptyList()
@@ -85,7 +88,7 @@ class CompanyWatcher(private val marksHours: List<Int> = CountdownWatcher.DEFAUL
                     supply[place] = crossed // first sighting: counts as seen, silently
                 } else if (crossed > before) {
                     supply[place] = crossed
-                    if (!first && hours > 0) {
+                    if (!first && hours > 0 && supplyAlerts) {
                         val mark = marksHours[crossed]
                         val where = placeNames[place] ?: tidy(place)
                         out += Alert(

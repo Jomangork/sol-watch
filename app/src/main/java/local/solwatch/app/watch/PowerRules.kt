@@ -15,8 +15,17 @@ object PowerRules {
     const val MW_REFINERY = 5.0
     const val MW_FACTORY = 3.0
 
-    /** Food counted per person including children: 0.926 kg a person a game day (checked against the game's own screen). */
-    const val KG_PER_PERSON_GAME_DAY = 0.926
+    /**
+     * Food counted per person including children: 1.05 kg a person a game day at most places, 0.67 at Tros where Ganymede supplies the water
+     * (the advisor's reading of the game's own figures, 2026-12-01; the old 0.926 was neither).
+     */
+    const val KG_PER_PERSON_GAME_DAY = 1.05
+    const val KG_PER_PERSON_TROS = 0.67
+    const val TROS_ID = "ganymede/tros"
+    fun kgPerPerson(placeId: String?): Double = if (placeId == TROS_ID) KG_PER_PERSON_TROS else KG_PER_PERSON_GAME_DAY
+
+    /** A mass driver keeps drawing power for its last shot: tonnes x 0.4 / 24 MW (1,000 t is 16.7 MW). Not aged, not decayed. */
+    fun driverMw(lastLaunchT: Double): Double = lastLaunchT * 0.4 / 24.0
 
     class PowerCard(val made: Double, val drawn: Double, val people: Double, val mines: Double, val refineries: Double, val factories: Double, val pausedLevels: Int) {
         val net: Double get() = made - drawn
