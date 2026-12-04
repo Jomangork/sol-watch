@@ -87,7 +87,7 @@ fun MainScreen(padding: PaddingValues, onOpenSetup: () -> Unit = {}) {
                     Column(Modifier.weight(1f)) {
                         Text(row.alert.title, style = MaterialTheme.typography.titleSmall)
                         Text(row.alert.text)
-                        Text(time(row.alert.realMs), style = MaterialTheme.typography.bodySmall)
+                        Text(TimeText.happened(row.alert.realMs, System.currentTimeMillis()), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }

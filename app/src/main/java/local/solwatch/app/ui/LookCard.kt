@@ -22,6 +22,7 @@ import local.solwatch.app.service.Graph
 import local.solwatch.app.watch.Accents
 import local.solwatch.app.watch.ClockMode
 import local.solwatch.app.watch.ThemeMode
+import local.solwatch.app.watch.WidgetSettings
 
 /** Theme (Dark, Light, System), accent colour (the game's six names) and clock style. Changes apply at once. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -58,6 +59,14 @@ fun LookCard() {
             }
         }
         Text("Used for every time the app shows: alerts, the calendar, quiet hours and the Watch screen.", style = MaterialTheme.typography.bodySmall)
+    }
+    Section("Show times as") {
+        val w by Graph.widgetState
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = w.comingTimes == WidgetSettings.COUNTDOWN, onClick = { Graph.setWidget(context, w.copy(comingTimes = WidgetSettings.COUNTDOWN)) }, label = { Text("Countdown (1h 39m)") })
+            FilterChip(selected = w.comingTimes == WidgetSettings.CLOCK, onClick = { Graph.setWidget(context, w.copy(comingTimes = WidgetSettings.CLOCK)) }, label = { Text("Clock (${TimeText.clockOf(System.currentTimeMillis() + 5_400_000L)})") })
+        }
+        Text("Applies to the widget, the Calendar and the Watch tab. On the widget the clock choice is used in every list: \"5:42 PM\" today, \"Sat 5:42 PM\" within a week, \"8 Dec\" further away. In the Calendar and the Watch tab it decides which comes first, the countdown or the clock time.", style = MaterialTheme.typography.bodySmall)
     }
     }
 }

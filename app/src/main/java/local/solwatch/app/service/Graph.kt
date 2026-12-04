@@ -79,6 +79,16 @@ object Graph {
     @Volatile var watchingWanted: Boolean = false
         private set
 
+    /** A tap on a widget block asks the app to open a tab (0 Watch, 1 Calendar, 3 History) and maybe a Calendar topic. */
+    val deepLink = mutableStateOf<Pair<Int, String?>?>(null)
+    val calendarTopic = mutableStateOf<String?>(null)
+
+    /** The widget's Mute button: until this time (Unix ms) Loud and Gentle alerts come as Silent. 0 = not muted. */
+    @Volatile var muteUntilMs: Long = 0L
+
+    /** Set by the running watcher: runs its due checks now instead of waiting (the widget's Refresh button). Null while it is stopped. */
+    @Volatile var wakeWatcher: (() -> Unit)? = null
+
     /** The no-sound window; the service passes it to the notifier every turn. */
     @Volatile var quiet: QuietHours = QuietHours()
         private set
@@ -239,6 +249,7 @@ object Graph {
         ignore = IgnoreSettings.fromJson(settings.optJSONObject("ignore")?.toString())
         ignoreState.value = ignore
         quiet = QuietHours.fromJson(settings.optJSONObject("quiet")?.toString())
+        muteUntilMs = settings.optLong("muteUntilMs", 0L)
         quietState.value = quiet
         toneChoice = ToneChoice.fromJson(settings.optJSONObject("tones2")?.toString())
         toneState.value = toneChoice
@@ -403,6 +414,12 @@ object Graph {
         saveSettings(st)
     }
 
+    fun setMute(context: Context, untilMs: Long) {
+        val s = store(context)
+        muteUntilMs = untilMs
+        saveSettings(s)
+    }
+
     fun setWidget(context: Context, w: WidgetSettings) {
         val s = store(context)
         widget = w
@@ -483,7 +500,7 @@ object Graph {
 
     private fun saveSettings(s: SqliteStore) = synchronized(settingsLock) { s.saveState(
         SETTINGS,
-        JSONObject().put("network", JSONObject(network.toJson())).put("quiet", JSONObject(quiet.toJson())).put("tones2", JSONObject(toneChoice.toJson())).put("look", JSONObject(look.toJson())).put("logos", JSONObject(logoCodes)).put("widget", JSONObject(widget.toJson())).put("logoOkMs", logoOkMs).put("logoTryMs", logoTryMs).put("batteryNote", batteryNote).put("historyDays", historyDays).put("myAlerts", MyRule.listToJson(myRules)).put("contractFilter", contractFilter.toJson()).put("dailyStatus", dailyStatus.toJson()).put("updatesOn", updatesOn).put("watching", watchingWanted).put("ignore", JSONObject(ignore.toJson())).put("chatGlobal", chatGlobal).put("chatAlliance", chatAlliance).toString(),
+        JSONObject().put("network", JSONObject(network.toJson())).put("quiet", JSONObject(quiet.toJson())).put("tones2", JSONObject(toneChoice.toJson())).put("look", JSONObject(look.toJson())).put("logos", JSONObject(logoCodes)).put("widget", JSONObject(widget.toJson())).put("muteUntilMs", muteUntilMs).put("logoOkMs", logoOkMs).put("logoTryMs", logoTryMs).put("batteryNote", batteryNote).put("historyDays", historyDays).put("myAlerts", MyRule.listToJson(myRules)).put("contractFilter", contractFilter.toJson()).put("dailyStatus", dailyStatus.toJson()).put("updatesOn", updatesOn).put("watching", watchingWanted).put("ignore", JSONObject(ignore.toJson())).put("chatGlobal", chatGlobal).put("chatAlliance", chatAlliance).toString(),
     ) }
 
     private const val SETTINGS = "settings"

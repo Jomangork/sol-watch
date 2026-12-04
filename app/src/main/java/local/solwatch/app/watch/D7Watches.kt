@@ -15,11 +15,16 @@ class Research2Watch(private val store: Store? = null) {
     /** When the slot last changed (real ms); a "moved on" note right after another change is you switching projects, so it stays quiet. */
     private var lastChangeMs = 0L
 
+    /** True once a project has ever been seen in the second slot, so the slot exists (you start with one slot; the game gives no flag for the second). */
+    var slotSeen = false
+        private set
+
     init {
         runCatching {
             store?.loadState(STATE)?.let { s ->
                 val o = JSONObject(s)
                 lastChangeMs = o.optLong("lastChangeMs", 0L)
+                slotSeen = o.optBoolean("slotSeen", false)
                 seeded = o.optBoolean("seeded")
                 techId = o.optString("techId", "").ifEmpty { null }
                 startDay = if (o.has("startDay")) o.optDouble("startDay") else null
@@ -52,13 +57,14 @@ class Research2Watch(private val store: Store? = null) {
                 }
             }
         }
+        if (job2 != null && !slotSeen) { slotSeen = true; runCatching { store?.saveState(STATE, JSONObject().put("seeded", true).put("lastChangeMs", lastChangeMs).put("slotSeen", true).also { o -> job2.techId.let { o.put("techId", it) }; if (!job2.startDay.isNaN()) o.put("startDay", job2.startDay) }.toString()) } }
         val changed = !seeded || techId != job2?.techId || startDay != job2?.startDay
         seeded = true
         techId = job2?.techId
         startDay = job2?.startDay
         if (changed) lastChangeMs = nowMs
         if (changed) runCatching {
-            val o = JSONObject().put("seeded", true).put("lastChangeMs", lastChangeMs)
+            val o = JSONObject().put("seeded", true).put("lastChangeMs", lastChangeMs).put("slotSeen", slotSeen)
             techId?.let { o.put("techId", it) }
             startDay?.let { if (!it.isNaN()) o.put("startDay", it) }
             store?.saveState(STATE, o.toString())

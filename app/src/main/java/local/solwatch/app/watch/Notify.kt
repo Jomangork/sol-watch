@@ -126,6 +126,9 @@ class Notifier(
     /** The no-sound window; the service sets it each turn. */
     @Volatile var quiet: QuietHours = QuietHours()
 
+    /** Until this time (Unix ms) Loud and Gentle notifications arrive as Silent, set by the widget's Mute button. 0 = not muted. */
+    @Volatile var muteUntilMs: Long = 0L
+
     fun deliver(step: Runner.Step): PlannedNotification? = deliver(step.alerts, step.gapMs)
 
     fun deliver(alerts: List<Alert>, gapMs: Long): PlannedNotification? =
@@ -158,7 +161,10 @@ class Notifier(
         )
     }
 
-    private fun adjusted(level: NotifyLevel) = quiet.apply(level, nowMs(), zone)
+    private fun adjusted(level: NotifyLevel): NotifyLevel {
+        val l = quiet.apply(level, nowMs(), zone)
+        return if (nowMs() < muteUntilMs && (l == NotifyLevel.LOUD || l == NotifyLevel.GENTLE)) NotifyLevel.SILENT else l
+    }
 
     private fun line(a: Alert) = "${a.title}: ${a.text}"
 
@@ -247,6 +253,7 @@ object AlertKinds {
         Info("storage_filling", "Storage filling (72 and 48 h)", "A store of ours will be full in about 3 or 2 days at today's rates.", "Industry", null),
         Info("storage_filling_soon", "Storage filling (24 h and less)", "A store of ours will be full within a day (24, 12, 4 and 1 hour warnings).", "Industry", NotifyLevel.LOUD),
         Info("stock_running_out", "Stock running out (72 and 48 h)", "A good our sites use will run out in about 3 or 2 days at the current use. One message per place.", "Industry", null),
+        Info("stock_delivery_expected", "Stock falling, a route serves it", "A good our sites use is falling, and a train or other route that carries it stops there but cannot be timed (quiet).", "Industry", NotifyLevel.SILENT),
         Info("stock_running_out_soon", "Stock running out (24 h and less)", "A good our sites use will run out within a day (24, 12, 4 and 1 hour warnings).", "Industry", NotifyLevel.LOUD),
         Info("construction_finished", "Construction finished", "A building job from your construction list is done: a shipyard, a habitat or site upgrade, a new facility. Several at once are one message.", "Company", null),
         Info("facility_upgraded", "Facility upgraded", "A company facility (HQ, lab, launch complex, ...) went up a level.", "Company", null),

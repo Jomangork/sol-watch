@@ -79,9 +79,15 @@ class Runner(
     private var lastCraft: List<CraftMission>? = null
 
     /** The company figures for the home-screen widget, from the reads already made. No reads. */
-    fun glance(): Glance = Glance.build(
-        wallMs(), meInfo, snapshot?.job, snapshot?.job?.let { (names ?: TechNames()).name(it.techId) }, lastCraft, clock,
-    ) { id -> placeNames[id] ?: GlanceText.tidy(id) }
+    fun glance(): Glance {
+        val tn = names ?: TechNames()
+        fun nameOf(id: String) = if (id.startsWith("investigation")) "Failure investigation" else tn.name(id)
+        return Glance.build(
+            wallMs(), meInfo, snapshot?.job, snapshot?.job?.let { nameOf(it.techId) }, lastCraft, clock,
+            job2 = snapshot?.job2, tech2Name = snapshot?.job2?.let { nameOf(it.techId) }, slot2 = research2Watch.slotSeen,
+            breakIns = snapshot?.breakIns, nextTryDay = breakInWatch.nextTryDay, attention = attention.lines().map { it.title },
+        ) { id -> placeNames[id] ?: GlanceText.tidy(id) }
+    }
 
     /** The calendar as the user sees it: passed entries stay until dismissed. For the calendar screen. */
     val calendar: List<CalendarEntry> get() = book.visible()
@@ -564,7 +570,7 @@ class Runner(
         }
         val flows = runCatching { FlowsParse.stock(bodyOf(flowsResult)) }.getOrNull() ?: return
         val stock = runCatching { IndustryParse.stock(bodyOf(result)) }.getOrNull() ?: return
-        alerts += stockRun.update(stock, flows, known, placeNames, clock, wallMs())
+        alerts += stockRun.update(stock, flows, known, placeNames, clock, wallMs(), Inbound.parse(bodyOf(result)))
 
         // Production sites held up (stopped or slowed), with the evidence: crew, stock, keep limits.
         val sites = runCatching { SitesParse.sites(bodyOf(flowsResult)) }.getOrNull() ?: return

@@ -63,6 +63,7 @@ class WatchService : Service() {
 
     override fun onDestroy() {
         running = false
+        Graph.wakeWatcher = null
         Graph.events.add(System.currentTimeMillis(), "watching stopped")
         synchronized(lock) { lock.notifyAll() }
         Graph.running.value = false
@@ -98,6 +99,7 @@ class WatchService : Service() {
         val power = getSystemService(PowerManager::class.java)
         registerNetworkCallback()
         registerScreenReceiver()
+        Graph.wakeWatcher = { synchronized(lock) { wakeNow = true; lock.notifyAll() } }
         while (running) {
             // Keep the CPU awake only while a turn is actually reading (at most 2 minutes), not between turns.
             notifier.policy = Graph.notifyPolicy // the user may have changed a level since the last turn
@@ -115,6 +117,7 @@ class WatchService : Service() {
             ApiSpecHook.tick(applicationContext) // dev build only: notices a change in the game's API description
             while (true) runner.external.add(Graph.externalAlerts.poll() ?: break) // e.g. a new app version
             notifier.quiet = Graph.quiet
+            notifier.muteUntilMs = Graph.muteUntilMs
             val wake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "solwatch:step").apply { acquire(120_000) }
             val awakeFrom = SystemClock.elapsedRealtime()
             val cpuFrom = Process.getElapsedCpuTime()

@@ -59,6 +59,8 @@ fun CalendarScreen(padding: PaddingValues) {
     val entries by Graph.calendar
     var openKey by rememberSaveable { mutableStateOf<String?>(null) }
     var topic by rememberSaveable { mutableStateOf(CalendarTopics.ALL) }
+    val askedTopic by Graph.calendarTopic
+    androidx.compose.runtime.LaunchedEffect(askedTopic) { askedTopic?.let { topic = it; Graph.calendarTopic.value = null } } // a widget tap can ask for a topic
     var month by rememberSaveable { mutableStateOf(false) }
     var addOwn by rememberSaveable { mutableStateOf(false) }
     var ownVersion by remember { mutableStateOf(0) }
@@ -196,7 +198,7 @@ internal fun Entry(e: CalendarEntry, now: Long, isPast: Boolean, onOpen: () -> U
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(e.title, style = MaterialTheme.typography.titleSmall)
             Text(
-                TimeText.relative(e.atMs - now) + "  ·  " + TimeText.stamp(e.atMs),
+                TimeText.whenLine(e.atMs, now),
                 color = if (isPast) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
             )
             if (e.sub.isNotEmpty()) Text(e.sub)
@@ -215,7 +217,7 @@ private fun BuildsRow(builds: List<CalendarEntry>, now: Long, onOpen: (CalendarE
         Card(modifier = Modifier.fillMaxWidth().clickable { open = !open }) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("${builds.size} constructions finish", style = MaterialTheme.typography.titleSmall)
-                Text(TimeText.relative(first - now) + "  ·  " + TimeText.stamp(first), color = MaterialTheme.colorScheme.primary)
+                Text(TimeText.whenLine(first, now), color = MaterialTheme.colorScheme.primary)
                 val where = if (places.size <= 2) places.joinToString(", ") else "${places.take(2).joinToString(", ")} and ${places.size - 2} more"
                 Text(listOf(where, if (open) "tap to close" else "tap to list").filter { it.isNotBlank() }.joinToString("  ·  "))
             }
@@ -231,7 +233,7 @@ private fun NextBigCard(e: CalendarEntry, now: Long, onOpen: () -> Unit) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Next big change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             Text(e.title, style = MaterialTheme.typography.titleMedium)
-            Text(TimeText.relative(e.atMs - now) + "  ·  " + TimeText.stamp(e.atMs), color = MaterialTheme.colorScheme.primary)
+            Text(TimeText.whenLine(e.atMs, now), color = MaterialTheme.colorScheme.primary)
             if (e.sub.isNotEmpty()) Text(e.sub, style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -262,11 +264,11 @@ private fun CalendarDetail(padding: PaddingValues, e: CalendarEntry, now: Long, 
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        TimeText.relative(e.atMs - now),
+                        TimeText.lead(e.atMs, now),
                         style = MaterialTheme.typography.headlineMedium,
                         color = if (e.atMs < now) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     )
-                    Text(TimeText.stamp(e.atMs))
+                    Text(if (TimeText.lead(e.atMs, now).startsWith("in ") || TimeText.lead(e.atMs, now).endsWith(" ago")) TimeText.stamp(e.atMs) else TimeText.away(e.atMs - now))
                 }
             }
         }
@@ -313,8 +315,7 @@ private fun TodayRow(row: TimelineItem, now: Long, onOpen: (() -> Unit)? = null)
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(row.title, style = MaterialTheme.typography.titleSmall)
             Text(
-                (if (row.past) TimeText.span(now - row.atMs) + " ago" else "in " + TimeText.span(row.atMs - now)) +
-                    "  ·  " + TimeText.stamp(row.atMs) + "  ·  " + row.topic,
+                TimeText.whenLine(row.atMs, now) + "  ·  " + row.topic,
                 color = if (row.past) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.labelMedium,
             )

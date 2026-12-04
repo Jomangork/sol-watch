@@ -30,6 +30,7 @@
                 android:id="@+id/w_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
                 android:maxLines="1"
                 android:text="Sol Watch"
                 android:textSize="15sp"
@@ -51,6 +52,25 @@
             android:layout_marginStart="8dp"
             android:maxLines="1"
             android:textSize="11sp" />
+
+        <ImageView
+            android:id="@+id/w_btn_refresh"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:layout_marginStart="2dp"
+            android:contentDescription="Refresh"
+            android:padding="6dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_refresh" />
+
+        <ImageView
+            android:id="@+id/w_btn_mute"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:contentDescription="Mute alerts for one hour"
+            android:padding="6dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_bell" />
     </LinearLayout>
 
     <TextView
@@ -67,7 +87,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
         android:orientation="horizontal">
-        <TextView android:id="@+id/w_time0" android:layout_width="64dp" android:layout_height="wrap_content" android:maxLines="1" android:textSize="12sp" android:textStyle="bold" />
+        <TextView android:id="@+id/w_time0" android:layout_width="66dp" android:layout_height="wrap_content" android:gravity="end" android:maxLines="2" android:textSize="12sp" android:textStyle="bold" />
         <TextView android:id="@+id/w_text0" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:maxLines="2" android:textSize="12sp" />
     </LinearLayout>
 
@@ -77,7 +97,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:orientation="horizontal">
-        <TextView android:id="@+id/w_time1" android:layout_width="64dp" android:layout_height="wrap_content" android:maxLines="1" android:textSize="12sp" android:textStyle="bold" />
+        <TextView android:id="@+id/w_time1" android:layout_width="66dp" android:layout_height="wrap_content" android:gravity="end" android:maxLines="2" android:textSize="12sp" android:textStyle="bold" />
         <TextView android:id="@+id/w_text1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:maxLines="2" android:textSize="12sp" />
     </LinearLayout>
 
@@ -87,7 +107,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:orientation="horizontal">
-        <TextView android:id="@+id/w_time2" android:layout_width="64dp" android:layout_height="wrap_content" android:maxLines="1" android:textSize="12sp" android:textStyle="bold" />
+        <TextView android:id="@+id/w_time2" android:layout_width="66dp" android:layout_height="wrap_content" android:gravity="end" android:maxLines="2" android:textSize="12sp" android:textStyle="bold" />
         <TextView android:id="@+id/w_text2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:maxLines="2" android:textSize="12sp" />
     </LinearLayout>
 
@@ -97,7 +117,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:orientation="horizontal">
-        <TextView android:id="@+id/w_time3" android:layout_width="64dp" android:layout_height="wrap_content" android:maxLines="1" android:textSize="12sp" android:textStyle="bold" />
+        <TextView android:id="@+id/w_time3" android:layout_width="66dp" android:layout_height="wrap_content" android:gravity="end" android:maxLines="2" android:textSize="12sp" android:textStyle="bold" />
         <TextView android:id="@+id/w_text3" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:maxLines="2" android:textSize="12sp" />
     </LinearLayout>
 
@@ -107,7 +127,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:orientation="horizontal">
-        <TextView android:id="@+id/w_time4" android:layout_width="64dp" android:layout_height="wrap_content" android:maxLines="1" android:textSize="12sp" android:textStyle="bold" />
+        <TextView android:id="@+id/w_time4" android:layout_width="66dp" android:layout_height="wrap_content" android:gravity="end" android:maxLines="2" android:textSize="12sp" android:textStyle="bold" />
         <TextView android:id="@+id/w_text4" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:maxLines="2" android:textSize="12sp" />
     </LinearLayout>
 </LinearLayout>

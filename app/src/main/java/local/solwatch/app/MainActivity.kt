@@ -30,8 +30,20 @@ import local.solwatch.app.ui.WhatsNewDialog
 import local.solwatch.app.ui.theme.SolWatchTheme
 
 class MainActivity : ComponentActivity() {
+    private fun takeLink(i: android.content.Intent?) {
+        val tab = i?.getIntExtra(EXTRA_TAB, -1) ?: -1
+        if (tab >= 0) Graph.deepLink.value = tab to i?.getStringExtra(EXTRA_TOPIC)
+        i?.removeExtra(EXTRA_TAB)
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        takeLink(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        takeLink(intent)
         enableEdgeToEdge()
         setContent {
             remember { Graph.store(this) } // loads the saved look before the first screen is drawn
@@ -42,6 +54,10 @@ class MainActivity : ComponentActivity() {
                 var whatsNew by remember { mutableStateOf(WhatsNewNotes.pending(this@MainActivity)) }
                 if (whatsNew.isNotEmpty()) WhatsNewDialog(whatsNew) { whatsNew = emptyList() }
                 var tab by rememberSaveable { mutableIntStateOf(0) }
+                val link by Graph.deepLink
+                androidx.compose.runtime.LaunchedEffect(link) {
+                    link?.let { (t, topic) -> tab = t; Graph.calendarTopic.value = topic; Graph.deepLink.value = null }
+                }
                 var settingsStart by remember { mutableStateOf<String?>(null) }
                 val tabs = listOf("Watch", "Calendar", "Plans", "History", "Settings")
                 Scaffold(
@@ -65,5 +81,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_TAB = "solwatch.tab"
+        const val EXTRA_TOPIC = "solwatch.topic"
     }
 }

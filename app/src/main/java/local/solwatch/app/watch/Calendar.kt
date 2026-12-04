@@ -47,10 +47,9 @@ data class CompanyDates(
                 for (i in 0 until arr.length()) {
                     val b = arr.optJSONObject(i) ?: continue
                     val ready = num(b, "readyDay") ?: continue
-                    bills += WorkBill(
-                        b.optString("kind", ""), b.optString("ref", ""), b.optString("what", "").ifEmpty { b.optString("kind", "Construction") },
-                        b.optString("where", ""), ready,
-                    )
+                    // a JSON null is the text "null" in org.json's optString, so read each field through [text]
+                    fun text(key: String) = if (b.isNull(key)) "" else b.optString(key, "")
+                    bills += WorkBill(text("kind"), text("ref"), text("what").ifEmpty { text("kind").ifEmpty { "Construction" } }, text("where"), ready)
                 }
             }
             return CompanyDates(num(o, "relayBurnInDay"), num(o, "modulePartsDay"), found, bills, num(o, "suppliesDay"), num(o, "earthFightDay"), num(o, "commsLimitDay"))
@@ -179,7 +178,8 @@ object Calendar {
         }
 
         if (research != null) {
-            add("research:${research.techId}", research.completeDay, "ours", "Research done: ${names.name(research.techId)}", "Research", source = "Research check")
+            val what1 = if (research.techId.startsWith("investigation")) "Failure investigation done" else "Research done: ${names.name(research.techId)}"
+            add("research:${research.techId}", research.completeDay, "ours", what1, "Research", source = "Research check")
         }
 
         if (research2 != null) {

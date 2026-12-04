@@ -69,15 +69,67 @@ object Clock {
 }
 
 /** What the home-screen widget shows: how many upcoming items (2 to 5) and whether the company logo is drawn. */
-data class WidgetSettings(val items: Int = 3, val showLogo: Boolean = true) {
-    fun toJson(): String = JSONObject().put("items", items).put("showLogo", showLogo).toString()
+/**
+ * What the home-screen widget shows. [items] and [showLogo] are the old two options; the rest switch the blocks of the large widget on or off.
+ * [showBreakIn] still hides itself once every file is held. [muteMode] is how long the Mute button mutes: "1h", "4h" or "morning" (until 07:00).
+ */
+data class WidgetSettings(
+    val items: Int = 3,
+    val showLogo: Boolean = true,
+    val showUrgent: Boolean = true,
+    val showAttention: Boolean = true,
+    val showNextEvent: Boolean = true,
+    val showMoney: Boolean = true,
+    val showResearch: Boolean = true,
+    val showArrivals: Boolean = true,
+    val showBreakIn: Boolean = true,
+    val showRefresh: Boolean = true,
+    val showMute: Boolean = true,
+    val muteMode: String = MuteSpan.ONE_HOUR,
+    /** How the Coming up and Industry rows give their time: [COUNTDOWN] (1h 39m) or [CLOCK] (5:42 PM, in the Look page's clock style). */
+    val comingTimes: String = WidgetSettings.COUNTDOWN,
+) {
+    fun toJson(): String = JSONObject().put("items", items).put("showLogo", showLogo).put("showUrgent", showUrgent).put("showAttention", showAttention)
+        .put("showNextEvent", showNextEvent).put("showMoney", showMoney).put("showResearch", showResearch).put("showArrivals", showArrivals)
+        .put("showBreakIn", showBreakIn).put("showRefresh", showRefresh).put("showMute", showMute).put("muteMode", muteMode).put("comingTimes", comingTimes).toString()
 
     companion object {
+        const val COUNTDOWN = "countdown"
+        const val CLOCK = "clock"
         const val MIN_ITEMS = 2
         const val MAX_ITEMS = 5
         fun fromJson(json: String?): WidgetSettings {
             val o = runCatching { JSONObject(json ?: return WidgetSettings()) }.getOrNull() ?: return WidgetSettings()
-            return WidgetSettings(o.optInt("items", 3).coerceIn(MIN_ITEMS, MAX_ITEMS), o.optBoolean("showLogo", true))
+            val both = o.optBoolean("showButtons", true) // d17 had one switch for both buttons
+            return WidgetSettings(
+                o.optInt("items", 3).coerceIn(MIN_ITEMS, MAX_ITEMS), o.optBoolean("showLogo", true), o.optBoolean("showUrgent", true),
+                o.optBoolean("showAttention", true), o.optBoolean("showNextEvent", true), o.optBoolean("showMoney", true),
+                o.optBoolean("showResearch", true), o.optBoolean("showArrivals", true), o.optBoolean("showBreakIn", true),
+                o.optBoolean("showRefresh", both), o.optBoolean("showMute", both),
+                o.optString("muteMode", MuteSpan.ONE_HOUR).takeIf { it in MuteSpan.MODES } ?: MuteSpan.ONE_HOUR,
+                o.optString("comingTimes", COUNTDOWN).takeIf { it == CLOCK } ?: COUNTDOWN,
+            )
         }
     }
+}
+
+/** How long the widget's Mute button mutes. */
+object MuteSpan {
+    const val ONE_HOUR = "1h"
+    const val FOUR_HOURS = "4h"
+    const val MORNING = "morning"
+    val MODES = listOf(ONE_HOUR, FOUR_HOURS, MORNING)
+    const val MORNING_HOUR = 7
+
+    fun untilMs(mode: String, nowMs: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Long = when (mode) {
+        FOUR_HOURS -> nowMs + 4 * 3_600_000L
+        MORNING -> java.util.Calendar.getInstance(zone).apply {
+            timeInMillis = nowMs
+            set(java.util.Calendar.HOUR_OF_DAY, MORNING_HOUR); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+            if (timeInMillis <= nowMs) add(java.util.Calendar.DAY_OF_YEAR, 1)
+        }.timeInMillis
+        else -> nowMs + 3_600_000L
+    }
+
+    fun label(mode: String) = when (mode) { FOUR_HOURS -> "4 hours"; MORNING -> "until 07:00"; else -> "1 hour" }
 }

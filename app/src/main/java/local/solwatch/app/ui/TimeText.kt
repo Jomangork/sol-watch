@@ -25,6 +25,60 @@ object TimeText {
         return if (deltaMs >= 0) "in $span" else "passed $span ago"
     }
 
+    /** The short countdown the widget lists use: "39m", "1h 39m", "2d 6h" (no "in", no spaces inside a figure). */
+    fun compact(ms: Long): String {
+        val minutes = ms / 60_000
+        val hours = minutes / 60
+        return when {
+            minutes < 1 -> "<1m"
+            hours < 1 -> "${minutes}m"
+            hours < 6 -> "${hours}h ${minutes % 60}m"
+            hours < 48 -> "${hours}h"
+            else -> "${hours / 24}d ${hours % 24}h"
+        }
+    }
+
+    /** Whole days between the calendar days of [ms] and [nowMs] in the phone's time zone (0 = the same day), whichever is earlier. */
+    fun dayDistance(ms: Long, nowMs: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Int {
+        fun midnight(t: Long) = java.util.Calendar.getInstance(zone).apply { timeInMillis = t; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+        return Math.abs(Math.round((midnight(ms) - midnight(nowMs)) / 86_400_000.0).toInt())
+    }
+
+    /**
+     * A moment (ahead or behind) as the widget writes it in clock mode, in the Look page's clock style: "5:42 PM" the same day,
+     * "Sat 5:42 PM" within a week, "8 Dec" further away.
+     */
+    fun clockOf(ms: Long, nowMs: Long = System.currentTimeMillis()): String {
+        val dist = dayDistance(ms, nowMs)
+        return when {
+            dist == 0 -> stamp(ms, date = false)
+            dist <= 6 -> SimpleDateFormat("EEE", Locale.getDefault()).format(Date(ms)) + " " + stamp(ms, date = false)
+            else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(ms))
+        }
+    }
+
+    /** The "Times" choice (Settings, Widget): true = clock time first, false = countdown first. */
+    private fun clockFirst() = Graph.widget.comingTimes == local.solwatch.app.watch.WidgetSettings.CLOCK
+
+    /** "in 1h 39m" ahead, "2h ago" behind, in the widget's short wording. */
+    fun away(deltaMs: Long): String = if (deltaMs >= 0) "in " + compact(deltaMs) else compact(-deltaMs) + " ago"
+
+    /**
+     * The time line of a list entry, following the widget's Times choice so the app and the widget read the same:
+     * countdown first ("in 1h 39m  ·  4 Dec 4:27 PM") or clock first ("Sat 4:27 PM  ·  in 1h 39m"; a date and time past a week).
+     */
+    fun whenLine(atMs: Long, nowMs: Long): String =
+        if (clockFirst()) (if (dayDistance(atMs, nowMs) <= 6) clockOf(atMs, nowMs) else stamp(atMs)) + "  ·  " + away(atMs - nowMs)
+        else away(atMs - nowMs) + "  ·  " + stamp(atMs)
+
+    /** The big line of an entry's detail page: the countdown or the clock time, whichever the Times choice puts first. */
+    fun lead(atMs: Long, nowMs: Long): String =
+        if (clockFirst()) (if (dayDistance(atMs, nowMs) <= 6) clockOf(atMs, nowMs) else stamp(atMs)) else away(atMs - nowMs)
+
+    /** A past moment on the Watch tab: the exact stamp, led by "12m ago" when the Times choice is countdown. */
+    fun happened(atMs: Long, nowMs: Long, seconds: Boolean = true): String =
+        if (clockFirst()) stamp(atMs, seconds = seconds) else away(atMs - nowMs) + "  ·  " + stamp(atMs, seconds = seconds)
+
     fun span(ms: Long): String {
         val minutes = ms / 60_000
         val hours = minutes / 60

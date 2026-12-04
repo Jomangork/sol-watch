@@ -156,7 +156,7 @@ private fun SettingsHome(padding: PaddingValues, open: (Page) -> Unit) {
             if (quiet.enabled) "Quiet ${TimeText.minuteOfDay(quiet.startMin)} to ${TimeText.minuteOfDay(quiet.endMin)}" else "Quiet hours off",
         ),
         Triple(Page.CHECKS, "Checks", "Wi-Fi: ${(network.wifi.preset?.name?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "Custom")}"),
-        Triple(Page.WIDGET, "Widget", "${widget.items} items, logo ${if (widget.showLogo) "on" else "off"}"),
+        Triple(Page.WIDGET, "Widget", "Preview, blocks to show, logo ${if (widget.showLogo) "on" else "off"}"),
         Triple(Page.DATA, "Data", "History kept $days days"),
     )
     TopList(padding) {
