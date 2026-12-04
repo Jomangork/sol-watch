@@ -104,6 +104,7 @@ object Calendar {
         research2: ResearchJob? = null,
         own: List<OwnDate> = emptyList(),
         breakIns: BreakIns? = null,
+        nextBreakInTry: Double? = null,
     ): List<CalendarEntry> {
         val out = ArrayList<CalendarEntry>()
         fun add(id: String, day: Double?, kind: String, title: String, sub: String = "", major: Boolean = false, about: String = "", source: String = "") {
@@ -198,6 +199,9 @@ object Calendar {
         breakIns?.lockouts?.forEach { l ->
             add("breakin:${l.stationId}", l.untilDay, "ours", "${BreakInNames.station(l.stationId)} break-in lockout ends", "Research", source = "Research check (breakIns)")
         }
+
+        // the next break-in try comes back one game day after the last one was used (seen 3 Dec); id starts with "breakin:" so it files under Research
+        nextBreakInTry?.let { add("breakin:try", it, "ours", "Break-in try available again", "Research", source = "Research check (breakIns)") }
 
         for (o in own) {
             add("own:${o.id}", o.day, "ours", o.label, "Your own date", source = "Typed by you (game date ${GameDate.format(o.day)})")

@@ -229,7 +229,7 @@ class Runner(
     private fun saveGlance() {
         val snap = snapshot
         val miss = snap?.let { s -> BreakInNames.cameronMissing(s.known).map { (names ?: TechNames()).name(it) } } ?: emptyList()
-        runCatching { store?.saveState(GlanceD7.STATE, GlanceD7.json(uegStandingNow, uegTierNow, snap?.breakIns, miss, wallMs())) }
+        runCatching { store?.saveState(GlanceD7.STATE, GlanceD7.json(uegStandingNow, uegTierNow, snap?.breakIns, miss, wallMs(), breakInWatch.nextTryDay)) }
     }
 
     private fun doResearch() {
@@ -398,7 +398,7 @@ class Runner(
     private fun updateCalendar() {
         val c = clock ?: return
         val now = wallMs()
-        val built = Calendar.build(c, now, companyDates, snapshot?.job, names ?: TechNames(), yard.items(), unitNames, placeNames, powerRulesDay, hazards.repairsDue(), ballotNow, research2 = snapshot?.job2, own = ownDates.all(), breakIns = snapshot?.breakIns)
+        val built = Calendar.build(c, now, companyDates, snapshot?.job, names ?: TechNames(), yard.items(), unitNames, placeNames, powerRulesDay, hazards.repairsDue(), ballotNow, research2 = snapshot?.job2, own = ownDates.all(), breakIns = snapshot?.breakIns, nextBreakInTry = breakInWatch.nextTryDay)
         val refreshed = HashSet<CalendarSource>().apply {
             add(CalendarSource.RULES)
             add(CalendarSource.OWN)

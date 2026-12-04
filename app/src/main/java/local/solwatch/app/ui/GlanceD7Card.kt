@@ -39,7 +39,11 @@ fun glanceLines(json: String?, nowDay: Double?): List<String> {
             lines += "${BreakInNames.station(l.optString("stationId"))} break-in lockout ends ${GameDate.format(day)}" + (left?.let { ", in about ${TimeSpan.words(it.toLong())}" } ?: "")
         }
     }
-    if (o.has("triesLeft") && !o.isNull("triesLeft")) lines += "Break-in tries left today: ${o.optInt("triesLeft")}"
+    if (o.has("triesLeft") && !o.isNull("triesLeft")) lines += "Break-in tries left: ${o.optInt("triesLeft")}"
+    if (o.has("nextTryDay") && nowDay != null) {
+        val left = (o.optDouble("nextTryDay") - nowDay) * 3_600_000.0
+        if (left > 0) lines += "Next break-in try in about ${TimeSpan.words(left.toLong())} (one game day after the last one)"
+    }
     val miss = o.optJSONArray("cameronMissing")
     if (miss != null) {
         lines += if (miss.length() == 0) "Cameron files: you know all five military techs that need one."

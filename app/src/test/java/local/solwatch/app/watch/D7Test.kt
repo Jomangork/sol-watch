@@ -89,7 +89,7 @@ class D7Test {
         // a new project started by the player in an empty slot: no alert
         val w2 = Research2Watch(store)
         assertTrue(w2.update(ResearchJob("strike_craft", 12500.0, 12520.0, ""), names, clock, 3).isEmpty())
-        val moved = w2.update(ResearchJob("spaced_armor", 12521.0, 12540.0, ""), names, clock, 4).single()
+        val moved = w2.update(ResearchJob("spaced_armor", 12521.0, 12540.0, ""), names, clock, 4 + Research2Watch.SWITCH_QUIET_MS).single() // long after the last change
         assertTrue(moved.title, moved.title.contains("moved on"))
         assertNotNull(w2)
     }
@@ -113,7 +113,7 @@ class D7Test {
         val lines = glanceLines(json, 12488.0)
         assertTrue(lines.toString(), lines.any { it == "UEG standing: 87.1 of 100 (guardian)" })
         assertTrue(lines.toString(), lines.any { it.startsWith("Curie break-in lockout ends 2034-04-") })
-        assertTrue(lines.any { it == "Break-in tries left today: 1" })
+        assertTrue(lines.any { it == "Break-in tries left: 1" })
         assertTrue(lines.any { it.contains("Strike Craft, Spaced Armor") })
         assertTrue(glanceLines(json, 12600.0).none { it.contains("lockout") }) // over: no longer listed
         assertTrue(glanceLines(null, null).isEmpty())

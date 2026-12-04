@@ -18,7 +18,7 @@ class D11Test {
         val t0 = clock.realMsFor(12500.0)
         assertTrue(w.update(breakIns(1), clock, t0).isEmpty()) // first look
         assertTrue(w.update(breakIns(1), clock, t0 + 1).isEmpty()) // unused tries do not alert
-        assertTrue(w.update(breakIns(0), clock, t0 + 2).isEmpty()) // used up
+        assertEquals("breakin_used", w.update(breakIns(0), clock, t0 + 2).single().kind) // used up: a quiet note (d14), no "back" alert
         val a = BreakInWatch(store).update(breakIns(2), clock, clock.realMsFor(12524.0)).single() // a new day; survives a restart
         assertEquals("breakin_tries", a.kind)
         assertEquals(Priority.LOW, a.priority)

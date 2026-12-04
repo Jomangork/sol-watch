@@ -52,6 +52,9 @@ class BreakInWatch(private val store: Store? = null) {
     private val pending = LinkedHashMap<String, Double>() // stationId -> untilDay seen
     private var seeded = false
     private var lastTries: Int? = null
+    /** Game day when a used try comes back (one game day after the try was used, seen live 3 Dec 2026: used 12519.11, back 12520.11); null when tries are available. */
+    var nextTryDay: Double? = null
+        private set
 
     init {
         runCatching {
@@ -59,6 +62,7 @@ class BreakInWatch(private val store: Store? = null) {
                 val o = JSONObject(s)
                 seeded = o.optBoolean("seeded")
                 lastTries = if (o.has("tries")) o.optInt("tries") else null
+                nextTryDay = if (o.has("next")) o.optDouble("next") else null
                 o.optJSONObject("pending")?.let { m -> for (k in m.keys()) pending[k] = m.getDouble(k) }
             }
         }
@@ -74,7 +78,7 @@ class BreakInWatch(private val store: Store? = null) {
             if (day >= until) {
                 out += Alert(
                     "breakin_lockout_end", Priority.NORMAL, "${BreakInNames.station(id)} break-in lockout is over",
-                    "You can try a break-in at ${BreakInNames.station(id)} again.${b.triesLeft?.let { " Tries left today: $it." } ?: ""}",
+                    "You can try a break-in at ${BreakInNames.station(id)} again.${b.triesLeft?.let { " Tries left: $it." } ?: ""}",
                     day, nowMs, "breakin:$id:$until", "research check", "Research",
                 )
                 pending.remove(id)
@@ -93,10 +97,24 @@ class BreakInWatch(private val store: Store? = null) {
         // tries are back: they were used up (0 left) and the game gives some again (daily reset)
         b.triesLeft?.let { t ->
             val before = lastTries
+            // a try was used: say so quietly, and remember when the first one comes back (one game day later)
+            if (seeded && before != null && t < before) {
+                if (t == 0) nextTryDay = day + 1.0
+                val back = if (t == 0) {
+                    val at = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(clock.realMsFor(day + 1.0)))
+                    " Next try about $at (one game day after you used it)."
+                } else ""
+                out += Alert(
+                    "breakin_used", Priority.LOW, "Break-in try used",
+                    "You used a break-in try. $t left.$back", day, nowMs, "breakin_used:${nowMs / 60_000}", "research check", "Research",
+                )
+                changed = true
+            }
+            if (t > 0 && nextTryDay != null) { nextTryDay = null; changed = true }
             if (seeded && before != null && before == 0 && t > 0) {
                 out += Alert(
                     "breakin_tries", Priority.LOW, "Break-in tries are back",
-                    "You have $t break-in ${if (t == 1) "try" else "tries"} left today.${if (b.lockouts.any { it.untilDay > day }) " A station lockout is still running (see the Calendar)." else ""}",
+                    "You have $t break-in ${if (t == 1) "try" else "tries"} left.${if (b.lockouts.any { it.untilDay > day }) " A station lockout is still running (see the Calendar)." else ""}",
                     day, nowMs, "breakin_tries:${day.toInt()}", "research check", "Research",
                 )
             }
@@ -110,7 +128,7 @@ class BreakInWatch(private val store: Store? = null) {
     private fun save() {
         val m = JSONObject()
         pending.forEach { (k, v) -> m.put(k, v) }
-        runCatching { store?.saveState(STATE, JSONObject().put("seeded", seeded).put("pending", m).also { o -> lastTries?.let { o.put("tries", it) } }.toString()) }
+        runCatching { store?.saveState(STATE, JSONObject().put("seeded", seeded).put("pending", m).also { o -> lastTries?.let { o.put("tries", it) }; nextTryDay?.let { o.put("next", it) } }.toString()) }
     }
 
     companion object {
@@ -122,7 +140,7 @@ class BreakInWatch(private val store: Store? = null) {
 object GlanceD7 {
     const val STATE = "glance_d7"
 
-    fun json(uegStanding: Double?, uegTier: String?, b: BreakIns?, cameronMissing: List<String>, tz: Long): String {
+    fun json(uegStanding: Double?, uegTier: String?, b: BreakIns?, cameronMissing: List<String>, tz: Long, nextTryDay: Double? = null): String {
         val o = JSONObject()
         if (uegStanding != null) o.put("uegStanding", uegStanding)
         if (uegTier != null) o.put("uegTier", uegTier)
@@ -133,6 +151,7 @@ object GlanceD7 {
             o.put("cameronTotal", b.cameronTotal ?: JSONObject.NULL)
             o.put("lockouts", JSONArray().also { a -> b.lockouts.forEach { a.put(JSONObject().put("stationId", it.stationId).put("untilDay", it.untilDay)) } })
         }
+        if (nextTryDay != null) o.put("nextTryDay", nextTryDay)
         o.put("cameronMissing", JSONArray().also { a -> cameronMissing.forEach { a.put(it) } })
         o.put("at", tz)
         return o.toString()

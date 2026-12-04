@@ -12,11 +12,14 @@ class Research2Watch(private val store: Store? = null) {
     private var seeded = false
     private var techId: String? = null
     private var startDay: Double? = null
+    /** When the slot last changed (real ms); a "moved on" note right after another change is you switching projects, so it stays quiet. */
+    private var lastChangeMs = 0L
 
     init {
         runCatching {
             store?.loadState(STATE)?.let { s ->
                 val o = JSONObject(s)
+                lastChangeMs = o.optLong("lastChangeMs", 0L)
                 seeded = o.optBoolean("seeded")
                 techId = o.optString("techId", "").ifEmpty { null }
                 startDay = if (o.has("startDay")) o.optDouble("startDay") else null
@@ -40,7 +43,7 @@ class Research2Watch(private val store: Store? = null) {
                         "$what in the second slot is done or stopped, and the slot is empty now. Pick the next project.",
                         day, nowMs, "research2:idle:$before:${startDay ?: 0.0}", "research check", "Research",
                     )
-                } else {
+                } else if (nowMs - lastChangeMs >= SWITCH_QUIET_MS) {
                     out += Alert(
                         "research2_done", Priority.LOW, "Second research slot moved on",
                         "$what in the second slot is done or stopped. Now running there: ${label(names, job2.techId)}.",
@@ -53,8 +56,9 @@ class Research2Watch(private val store: Store? = null) {
         seeded = true
         techId = job2?.techId
         startDay = job2?.startDay
+        if (changed) lastChangeMs = nowMs
         if (changed) runCatching {
-            val o = JSONObject().put("seeded", true)
+            val o = JSONObject().put("seeded", true).put("lastChangeMs", lastChangeMs)
             techId?.let { o.put("techId", it) }
             startDay?.let { if (!it.isNaN()) o.put("startDay", it) }
             store?.saveState(STATE, o.toString())
@@ -64,6 +68,7 @@ class Research2Watch(private val store: Store? = null) {
 
     companion object {
         const val STATE = "research2"
+        const val SWITCH_QUIET_MS = 10L * 60_000L
     }
 }
 
