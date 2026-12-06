@@ -170,7 +170,7 @@ class ChainPlannerTest {
         val phases = PlanModel.build(recipes, places, "ganymede/a")
         val p0 = phases[0].stages.flatMap { it.steps }
         assertTrue(p0.map { it.title }.toString(), p0.any { it.title == "Fission plant, level 1" })
-        val fuel = p0.first { it.title.startsWith("Nuclear fuel") }.cond as Cond.Supply
+        val fuel = p0.first { it.title.startsWith("Enriched uranium") }.cond as Cond.Supply
         assertEquals(PlanModel.plantLevelFor(phases, phases[1]), fuel.levels)
         val levels = (0..3).map { PlanModel.plantLevelFor(phases, phases[it]) }
         assertTrue(levels.toString(), levels == levels.sorted() && levels[1] >= 2)

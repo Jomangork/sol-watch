@@ -124,7 +124,7 @@ fun KitPlannerCard(
                 }
                 if (r.fuelT > 0) Row {
                     Column(Modifier.weight(1f)) {
-                        Text("Nuclear fuel")
+                        Text("Enriched uranium")
                         Text("${settings.count("fission")} fission levels, ${settings.bufferDays} real days (0.01 t a level a game day)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(KitPlanner.t(r.fuelT))

@@ -13,7 +13,7 @@ data class QueuedTech(val id: Long, val techId: String, val createdDay: Double, 
 
 /** Names for tech ids (from `/reference/techs`). Falls back to a tidied id so a name is never missing. */
 class TechNames(private val names: Map<String, String> = emptyMap()) {
-    fun name(techId: String): String = names[techId] ?: tidy(techId)
+    fun name(techId: String): String = names[techId] ?: if (techId.startsWith("investigation")) "Failure investigation" else tidy(techId)
 
     private fun tidy(id: String): String {
         val words = id.replace("__", " ").replace('_', ' ').trim()

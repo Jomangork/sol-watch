@@ -114,7 +114,7 @@ fun HistoryScreen(padding: PaddingValues) {
                         Text(row.alert.title, style = MaterialTheme.typography.titleSmall)
                         Text(row.alert.text)
                         Text(
-                            "${TimeText.stamp(row.alert.realMs)} · ${row.alert.topic} · ${row.alert.kind}",
+                            "${TimeText.smart(row.alert.realMs)} · ${row.alert.topic} · ${row.alert.kind}",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

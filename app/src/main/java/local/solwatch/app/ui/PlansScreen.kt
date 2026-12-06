@@ -263,7 +263,7 @@ fun PlansScreen(padding: PaddingValues) {
                             val report = remember(pr, chosen.id) { PillarCheck.check(chosen.id, pr.reads.industry, pr.reads.flows, pr.reads.company) }
                             PillarChips(report, openChips) { id -> openChips = if (id in openChips) openChips - id else openChips + id }
                             Text(
-                                "Read at ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(pr.reads.readAtMs))}. Days are real days.",
+                                "Read at ${TimeText.smart(pr.reads.readAtMs)}. Days are real days.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }

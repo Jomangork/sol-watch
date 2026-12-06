@@ -52,6 +52,8 @@ data class Glance(
     /** Research points now (projected from the last settlement) and per game day. */
     val rp: Double? = null,
     val rpPerDay: Double? = null,
+    /** Set while reads of the game are failing (phone offline or game not answering); null when all is well. */
+    val offline: ConnectionProblem? = null,
 ) {
     companion object {
         fun build(
@@ -67,6 +69,7 @@ data class Glance(
             breakIns: BreakIns? = null,
             nextTryDay: Double? = null,
             attention: List<String> = emptyList(),
+            offline: ConnectionProblem? = null,
             placeName: (String) -> String,
         ): Glance {
             val gameNow = clock?.gameDayAt(nowMs) ?: me?.gameDay
@@ -106,6 +109,7 @@ data class Glance(
                     else -> me.rp
                 },
                 rpPerDay = me?.rpRate,
+                offline = offline,
             )
         }
     }
@@ -149,7 +153,10 @@ object UrgentWhen {
         return x.get(java.util.Calendar.YEAR) == y.get(java.util.Calendar.YEAR) && x.get(java.util.Calendar.DAY_OF_YEAR) == y.get(java.util.Calendar.DAY_OF_YEAR)
     }
 
-    /** "2 h 10 min ago · 3:12 AM" (or "... ago · 24 Nov 3:12 AM" when it was not today). [stamp] writes a time, with or without the date. */
+    /** Within 23 hours of now (either way) a time needs no date. */
+    fun recent(a: Long, b: Long): Boolean = kotlin.math.abs(a - b) < 23 * 3_600_000L
+
+    /** "2 h 10 min ago · 3:12 AM" (or "... ago · 24 Nov 3:12 AM" when it was more than 23 hours ago). [stamp] writes a time, with or without the date. */
     fun text(nowMs: Long, atMs: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault(), stamp: (Long, Boolean) -> String): String =
-        local.solwatch.app.ui.TimeText.span(maxOf(0L, nowMs - atMs)) + " ago · " + stamp(atMs, !sameDay(nowMs, atMs, zone))
+        local.solwatch.app.ui.TimeText.span(maxOf(0L, nowMs - atMs)) + " ago · " + stamp(atMs, !recent(nowMs, atMs))
 }

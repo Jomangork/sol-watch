@@ -85,7 +85,9 @@ class WatchService : Service() {
             ownDates = Graph.ownDates(applicationContext),
             phoneOffline = ::phoneOffline,
             connectionNote = { at, text -> Graph.events.addConnection(at, text) },
+            networkChangedSince = { since -> local.solwatch.app.watch.ConnectionState.changedSince(lastNetworkChangeMs, since) },
         )
+        runnerRef = runner
         val notifier = Notifier(Graph.notifyPolicy, AndroidNotifier(applicationContext) { Graph.toneChoice })
         val watch = WatchLoop(runner, notifier, { Graph.network.active(Graph.isMetered(applicationContext)) }, MonotonicTime, { System.currentTimeMillis() }) {
             Graph.status.value = it
@@ -217,14 +219,26 @@ class WatchService : Service() {
         val cm = getSystemService(ConnectivityManager::class.java)
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                lastNetworkChangeMs = System.currentTimeMillis()
                 Graph.events.addConnection(System.currentTimeMillis(), "connection: phone network available (${if (Graph.isMetered(applicationContext)) "mobile data" else "Wi-Fi"})")
                 maybeWake(wakeDecider.onAvailable(Graph.isMetered(applicationContext)), "network available")
             }
-            override fun onCapabilitiesChanged(network: Network, caps: android.net.NetworkCapabilities) =
-                maybeWake(wakeDecider.onMeteredMaybeChanged(Graph.isMetered(applicationContext)), "network changed")
+            override fun onCapabilitiesChanged(network: Network, caps: android.net.NetworkCapabilities) {
+                // Android has now checked that the internet really answers: retry what failed at once instead of waiting out the delay.
+                val valid = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                val becameValid = valid && !networkValidated
+                networkValidated = valid
+                if (becameValid) {
+                    runnerRef?.networkBack()
+                    Graph.events.addConnection(System.currentTimeMillis(), "connection: phone network working (internet checked)")
+                }
+                maybeWake(wakeDecider.onMeteredMaybeChanged(Graph.isMetered(applicationContext)) || becameValid, "network changed")
+            }
             override fun onLost(network: Network) {
                 wakeDecider.onLost()
+                networkValidated = false
                 lastNetworkLostMs = System.currentTimeMillis()
+                lastNetworkChangeMs = lastNetworkLostMs
                 Graph.events.add(lastNetworkLostMs, "network lost")
                 Graph.events.addConnection(lastNetworkLostMs, "connection: phone network lost")
             }
@@ -234,12 +248,21 @@ class WatchService : Service() {
     }
 
     @Volatile private var lastNetworkLostMs = 0L
+    @Volatile private var networkValidated = false
+
+    /** The running watcher, so the network callback can tell it the network is back. */
+    @Volatile private var runnerRef: local.solwatch.app.watch.Runner? = null
+
+    /** The last time the phone's network was lost or a new one came up (Wi-Fi to mobile data and back). */
+    @Volatile private var lastNetworkChangeMs = 0L
 
     /** True when Android reports no internet connection now, or the connection dropped in the last two minutes. */
     private fun phoneOffline(): Boolean {
         val cm = getSystemService(ConnectivityManager::class.java)
         val caps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
-        val connected = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        // connected AND validated: Android has checked that the internet really answers through this network
+        val connected = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         return local.solwatch.app.watch.ConnectionState.phoneOffline(connected, System.currentTimeMillis(), lastNetworkLostMs)
     }
 

@@ -16,6 +16,13 @@ object TimeText {
     fun stamp(ms: Long, seconds: Boolean = false, date: Boolean = true): String =
         SimpleDateFormat(Clock.pattern(Graph.look.clock, phone24, seconds, date), Locale.getDefault()).format(Date(ms))
 
+    /**
+     * A moment for lists and status lines, past or future: within 23 hours of [nowMs] just the time, with " +1" / " -1" when it falls
+     * on the next / previous calendar day ("7:34 PM", "11:10 PM -1"); further away the date and time ("3 Dec 7:34 PM").
+     */
+    fun smart(ms: Long, nowMs: Long = System.currentTimeMillis(), seconds: Boolean = false): String =
+        if (local.solwatch.app.watch.UrgentWhen.recent(ms, nowMs)) stamp(ms, seconds, date = false) + dayMarker(ms, nowMs) else stamp(ms, seconds)
+
     /** A time of day given as minutes after midnight (quiet hours). */
     fun minuteOfDay(minutes: Int): String = Clock.minuteOfDay(Graph.look.clock, phone24, minutes)
 
@@ -44,6 +51,10 @@ object TimeText {
         return Math.abs(Math.round((midnight(ms) - midnight(nowMs)) / 86_400_000.0).toInt())
     }
 
+    /** Airline style: " +1" when [ms] falls on the next calendar day after [nowMs], " -1" on the day before, otherwise "". */
+    fun dayMarker(ms: Long, nowMs: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String =
+        if (dayDistance(ms, nowMs, zone) == 0) "" else if (ms > nowMs) " +1" else " -1"
+
     /**
      * A moment (ahead or behind) as the widget writes it in clock mode, in the Look page's clock style: "5:42 PM" the same day,
      * "Sat 5:42 PM" within a week, "8 Dec" further away.
@@ -51,7 +62,7 @@ object TimeText {
     fun clockOf(ms: Long, nowMs: Long = System.currentTimeMillis()): String {
         val dist = dayDistance(ms, nowMs)
         return when {
-            dist == 0 -> stamp(ms, date = false)
+            local.solwatch.app.watch.UrgentWhen.recent(ms, nowMs) -> stamp(ms, date = false) + dayMarker(ms, nowMs) // within 23 h: no day name, just a +1 / -1 across midnight
             dist <= 6 -> SimpleDateFormat("EEE", Locale.getDefault()).format(Date(ms)) + " " + stamp(ms, date = false)
             else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(ms))
         }
@@ -69,7 +80,7 @@ object TimeText {
      */
     fun whenLine(atMs: Long, nowMs: Long): String =
         if (clockFirst()) (if (dayDistance(atMs, nowMs) <= 6) clockOf(atMs, nowMs) else stamp(atMs)) + "  ·  " + away(atMs - nowMs)
-        else away(atMs - nowMs) + "  ·  " + stamp(atMs)
+        else away(atMs - nowMs) + "  ·  " + smart(atMs, nowMs)
 
     /** The big line of an entry's detail page: the countdown or the clock time, whichever the Times choice puts first. */
     fun lead(atMs: Long, nowMs: Long): String =
@@ -77,7 +88,7 @@ object TimeText {
 
     /** A past moment on the Watch tab: the exact stamp, led by "12m ago" when the Times choice is countdown. */
     fun happened(atMs: Long, nowMs: Long, seconds: Boolean = true): String =
-        if (clockFirst()) stamp(atMs, seconds = seconds) else away(atMs - nowMs) + "  ·  " + stamp(atMs, seconds = seconds)
+        if (clockFirst()) smart(atMs, nowMs, seconds) else away(atMs - nowMs) + "  ·  " + smart(atMs, nowMs, seconds)
 
     fun span(ms: Long): String {
         val minutes = ms / 60_000

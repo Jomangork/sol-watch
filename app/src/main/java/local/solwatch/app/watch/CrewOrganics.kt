@@ -18,7 +18,7 @@ object CrewOrganics {
 
     private val FLYING = setOf("preparing", "transit")
 
-    /** Place id to days of crew supplies left, from a `/company` reply. A place listed without a supplies reading counts as 0 days. */
+    /** Place id to days of crew supplies left, from a `/company` reply. A place listed without a supplies reading counts as 0 days; a null `netDaysLeft` (production keeps up) counts as endless. */
     fun daysByPlace(companyBody: String): Map<String, Double>? {
         val arr = runCatching { JSONObject(companyBody).optJSONArray("sustainment") }.getOrNull() ?: return null
         val out = HashMap<String, Double>()
@@ -27,7 +27,9 @@ object CrewOrganics {
             val place = p.optString("placeId", "")
             if (place.isEmpty()) continue
             val s = p.optJSONObject("supplies")
-            val d = if (s == null || s.isNull("netDaysLeft")) 0.0 else s.optDouble("netDaysLeft", 0.0)
+            // `netDaysLeft` is null when the place makes at least what its crew uses (production keeps up): that is plenty, not zero.
+            // A place listed with no supplies reading at all still counts as 0 days.
+            val d = if (s == null) 0.0 else if (s.isNull("netDaysLeft")) Double.POSITIVE_INFINITY else s.optDouble("netDaysLeft", 0.0)
             out[place] = if (d.isNaN()) 0.0 else d
         }
         return out

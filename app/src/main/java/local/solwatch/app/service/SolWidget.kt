@@ -19,6 +19,7 @@ import local.solwatch.app.R
 import local.solwatch.app.ui.TimeText
 import local.solwatch.app.watch.Accents
 import local.solwatch.app.watch.GlanceText
+import local.solwatch.app.watch.RefreshGate
 import local.solwatch.app.watch.Priority
 import local.solwatch.app.watch.ThemeMode
 import local.solwatch.app.watch.Glance
@@ -45,11 +46,14 @@ class SolWidget : AppWidgetProvider() {
         when (intent.action) {
             ACTION_REFRESH -> {
                 val now = System.currentTimeMillis()
-                if (now - lastTapMs >= TAP_GAP_MS) {
+                if (RefreshGate.accepts(now, lastTapMs)) {
                     lastTapMs = now
                     Graph.wakeWatcher?.invoke() // the watcher runs the checks that are due, now
                     refreshingUntilMs = now + REFRESHING_MS
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ refresh(context, force = true) }, REFRESHING_MS + 500)
+                    android.os.Handler(android.os.Looper.getMainLooper()).apply {
+                        postDelayed({ refresh(context, force = true) }, REFRESHING_MS + 500)
+                        postDelayed({ refresh(context, force = true) }, RefreshGate.GAP_MS + 500) // the button is bright again
+                    }
                 }
                 refresh(context, force = true) // always redraw: the countdowns come from stored end times
             }
@@ -74,9 +78,12 @@ class SolWidget : AppWidgetProvider() {
         private const val MIN_GAP_MS = 30_000L
         const val ACTION_REFRESH = "local.solwatch.app.widget.REFRESH"
         const val ACTION_MUTE = "local.solwatch.app.widget.MUTE"
+        private const val COOLING_ALPHA = 0.35f // the Refresh button while it is resting
+        private const val OLD_ALPHA = 0.5f // cards are drawn at this strength while the data is old (offline or stale)
         private const val TAP_GAP_MS = 30_000L // the Refresh button wakes the watcher at most this often
         private const val REFRESHING_MS = 6_000L // how long the status line says "Refreshing..." after a tap
         private const val SAFETY_DP = 2 // kept free below the measured content, for rounding and the launcher's own padding
+        private const val TWO_LINE_MIN_DP = 66 // a one-row widget this tall or taller gives the bold line two lines
         private const val STALE_MS = 10 * 60_000L // a last check older than this turns the status line amber
         private const val TICK_MS = 11 * 60_000L // the widget redraws itself at least this often, even if the watcher has died
         const val ACTION_TICK = "local.solwatch.app.widget.TICK"
@@ -231,20 +238,21 @@ class SolWidget : AppWidgetProvider() {
             val last = Graph.status.value?.lastStepWallMs
             val running = Graph.running.value
             val stale = running && last != null && last > 0 && now - last > STALE_MS
-            views.setTextColor(R.id.w_status, if (!running || stale) p.amber else p.soft)
-            views.setTextViewText(
-                R.id.w_status,
-                (if (Graph.muteUntilMs > now) (if (clockMode()) "Muted until ${TimeText.clockOf(Graph.muteUntilMs, now)} \u00b7 " else "Muted ${TimeText.span(Graph.muteUntilMs - now)} \u00b7 ") else "") + when {
+            val offline = glance.offline
+            views.setTextColor(R.id.w_status, if (!running || stale || offline != null) p.amber else p.soft)
+            val statusText = (if (Graph.muteUntilMs > now) (if (clockMode()) "Muted until ${TimeText.clockOf(Graph.muteUntilMs, now)} \u00b7 " else "Muted ${TimeText.span(Graph.muteUntilMs - now)} \u00b7 ") else "") + when {
                     !running -> "Not watching. Open the app to start."
+                    offline != null -> local.solwatch.app.watch.ConnectionText.shortWithData(offline) { TimeText.smart(it) }
                     now < refreshingUntilMs -> "Refreshing…"
                     stale -> "Last check ${TimeText.span(now - last!!)} ago"
                     last != null && last > 0 -> "Watching. Checked ${TimeText.stamp(last, date = false)}"
                     else -> "Watching"
-                },
-            )
+                }
+            views.setTextViewText(R.id.w_status, statusText)
             val needs = glance.attention.size
-            views.setTextViewText(R.id.w_count, if (needs == 0) "All clear" else "$needs need attention")
-            views.setTextColor(R.id.w_count, if (needs == 0) p.soft else p.warn)
+            val countText = if (offline != null) "Unknown" else if (needs == 0) "All clear" else "$needs need attention"
+            views.setTextViewText(R.id.w_count, countText)
+            views.setTextColor(R.id.w_count, if (offline != null) p.amber else if (needs == 0) p.soft else p.warn)
             val bitmap = if (settings.showLogo) Logos.bitmap(context, Logos.COMPANY) else null
             if (bitmap != null) {
                 views.setImageViewBitmap(R.id.w_logo, bitmap)
@@ -254,7 +262,7 @@ class SolWidget : AppWidgetProvider() {
             }
 
             when (size) {
-                Size.ONE_ROW -> Unit
+                Size.ONE_ROW -> fillOneRow(context, views, p, now, glance, alertsToday, offline, countText, statusText, healthy = running && !stale && offline == null, heightDp = heightDp)
                 Size.MEDIUM -> fillMedium(views, p, now, mediumRows ?: settings.items)
                 Size.LARGE -> {
                     // what fits in the height: the lowest blocks drop out instead of being cut off
@@ -272,6 +280,14 @@ class SolWidget : AppWidgetProvider() {
                     fillXl(views, p, now, alertsToday, showRecent = xlStage < 2, showIndustry = xlStage < 1)
                 }
             }
+            // old data: while offline or stale the figures are not live, so the cards are dimmed and the urgent red is grayed
+            val old = offline != null || stale
+            (listOf(R.id.w_alert_card, R.id.w_att_card, R.id.w_next_card, R.id.w_money_card, R.id.w_res_card, R.id.w_empty) + rows.map { it.first })
+                .forEach { views.setFloat(it, "setAlpha", if (old) OLD_ALPHA else 1f) }
+            if (old && size != Size.ONE_ROW) {
+                views.setInt(R.id.w_alert_bar, "setBackgroundColor", p.soft)
+                views.setTextColor(R.id.w_alert_title, p.soft)
+            }
             val open = PendingIntent.getActivity(
                 context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -281,6 +297,7 @@ class SolWidget : AppWidgetProvider() {
                 views.setViewVisibility(R.id.w_btn_refresh, if (settings.showRefresh) View.VISIBLE else View.GONE)
                 views.setViewVisibility(R.id.w_btn_mute, if (settings.showMute) View.VISIBLE else View.GONE)
                 views.setInt(R.id.w_btn_refresh, "setColorFilter", p.soft)
+                views.setFloat(R.id.w_btn_refresh, "setAlpha", if (RefreshGate.cooling(now, lastTapMs)) COOLING_ALPHA else 1f)
                 views.setInt(R.id.w_btn_mute, "setColorFilter", if (muted) p.warn else p.soft)
                 views.setImageViewResource(R.id.w_btn_mute, if (muted) R.drawable.ic_widget_bell_off else R.drawable.ic_widget_bell)
                 views.setContentDescription(R.id.w_btn_mute, if (muted) "Muted for ${TimeText.span(Graph.muteUntilMs - now)}. Tap to end." else "Mute alerts for ${MuteSpan.label(settings.muteMode)}")
@@ -333,6 +350,56 @@ class SolWidget : AppWidgetProvider() {
 
         private fun comingTime(atMs: Long, now: Long): String =
             if (Graph.widget.comingTimes == WidgetSettings.CLOCK) TimeText.clockOf(atMs, now) else TimeText.compact(atMs - now)
+
+        /**
+         * The one-row strip: no company name (the logo says whose it is). The bold line follows the widget settings (see [OneRow]): with one item
+         * switched on it shows only that item, with several it shows the most important one that has something to say. The small line keeps
+         * the watching status and the all-clear count.
+         */
+        private fun fillOneRow(context: Context, views: RemoteViews, p: Palette, now: Long, glance: local.solwatch.app.watch.Glance, alertsToday: List<local.solwatch.app.watch.Alert>, offline: local.solwatch.app.watch.ConnectionProblem?, countText: String, statusText: String, healthy: Boolean, heightDp: Int) {
+            val w = Graph.widget
+            val latestUrgent = alertsToday.filter { it.priority == Priority.URGENT }.maxByOrNull { it.realMs }
+            val freshUrgent = latestUrgent?.takeIf { now - it.realMs < URGENT_FRESH_MS }
+            val lastUrgentWhen = latestUrgent?.let { TimeText.stamp(it.realMs, date = !local.solwatch.app.watch.UrgentWhen.recent(it.realMs, now)) }
+            val coming = Timeline.next(now, Graph.calendar.value, Graph.forecasts.value, 1).firstOrNull()
+                ?.let { comingTime(it.atMs, now) + "  " + (if (it.detail.isBlank()) it.title else it.title + " " + it.detail) }
+            val nextEvent = Graph.calendar.value.filter { it.major && it.atMs > now }.minByOrNull { it.atMs }?.let { comingTime(it.atMs, now) + "  " + it.title }
+            val money = glance.moneyMillions?.let { GlanceText.money(it) + (glance.incomePerDayMillions?.let { r -> "  " + GlanceText.income(r) } ?: "") }
+            val research = glance.research?.let { r ->
+                r.name + (r.doneMs?.let { d -> if (clockMode()) ", " + doneText(d, now) else ", " + GlanceText.left(d - now) + " left" } ?: "")
+            }
+            val b = glance.breakIn
+            val breakIn = if (b != null && !b.complete) "Break-ins: ${b.held} of ${b.total} files" else null
+            val trip = glance.trips.firstOrNull()?.let { "Next arrival: " + it.name + " to " + it.to + ", " + leftOrAt(it.atMs, now) }
+            val line = local.solwatch.app.watch.OneRow.pick(
+                local.solwatch.app.watch.OneRow.Input(
+                    offline != null, w.showUrgent, w.showAttention, w.showNextEvent, w.showMoney, w.showResearch, w.showBreakIn, w.showArrivals,
+                    freshUrgent?.title, latestUrgent?.title, lastUrgentWhen, glance.attention, coming, nextEvent, money, research, breakIn, trip,
+                ),
+            )
+            views.setTextViewText(R.id.w_title, line.text)
+            views.setTextColor(
+                R.id.w_title,
+                when (line.tone) {
+                    local.solwatch.app.watch.OneRowTone.WARN -> p.warn
+                    local.solwatch.app.watch.OneRowTone.AMBER -> p.amber
+                    local.solwatch.app.watch.OneRowTone.INK -> p.ink
+                    local.solwatch.app.watch.OneRowTone.STRONG -> p.strong
+                    local.solwatch.app.watch.OneRowTone.GOOD -> p.good
+                },
+            )
+            // A note (e.g. "Last urgent 12:39 AM") takes the place of "Watching. Checked ..." while all is well; a problem always shows the status.
+            val small = if (line.note != null && healthy) line.note else (line.note?.let { it + " · " + statusText.removePrefix("Watching. ") } ?: statusText)
+            views.setTextViewText(R.id.w_status, small + " · " + countText)
+            // Tall enough for it: the bold line may use two lines (smaller type, less padding) so a long text is not cut off.
+            val d = context.resources.displayMetrics.density
+            if (heightDp >= TWO_LINE_MIN_DP) {
+                views.setInt(R.id.w_title, "setMaxLines", 2)
+                views.setTextViewTextSize(R.id.w_title, android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+                views.setViewPadding(R.id.w_root, (10 * d).toInt(), (5 * d).toInt(), (10 * d).toInt(), (5 * d).toInt())
+            }
+            views.setViewVisibility(R.id.w_count, View.GONE)
+        }
 
         private fun fillMedium(views: RemoteViews, p: Palette, now: Long, count: Int, withForecasts: Boolean = true) {
             val items = Timeline.next(now, Graph.calendar.value, if (withForecasts) Graph.forecasts.value else emptyList(), count)
@@ -406,9 +473,10 @@ class SolWidget : AppWidgetProvider() {
             val latest = alertsToday.filter { it.priority == Priority.URGENT }.maxByOrNull { it.realMs }
             val urgent = latest?.takeIf { now - it.realMs < URGENT_FRESH_MS }
             views.setViewVisibility(R.id.w_alert_card, if (s.urgent) View.VISIBLE else View.GONE)
-            views.setInt(R.id.w_alert_bar, "setBackgroundColor", if (urgent != null) p.warn else p.strong)
-            views.setTextViewText(R.id.w_alert_title, urgent?.title ?: "All quiet")
-            views.setTextColor(R.id.w_alert_title, if (urgent != null) p.warn else p.strong)
+            val cantTell = urgent == null && glance.offline != null // offline: "All quiet" would be a guess
+            views.setInt(R.id.w_alert_bar, "setBackgroundColor", if (urgent != null || cantTell) p.warn else p.strong)
+            views.setTextViewText(R.id.w_alert_title, urgent?.title ?: if (cantTell) "Can't tell right now" else "All quiet")
+            views.setTextColor(R.id.w_alert_title, if (urgent != null || cantTell) p.warn else p.strong)
             // the time of the urgent alert is always shown, on its own line, so a long text can shorten but the time never does
             views.setViewVisibility(R.id.w_alert_time, if (urgent != null && !s.urgentCompact) View.VISIBLE else View.GONE)
             if (urgent != null) {
@@ -461,8 +529,9 @@ class SolWidget : AppWidgetProvider() {
             val side = !s.slot2
             views.setViewVisibility(R.id.w_money_stack, if (side) View.GONE else View.VISIBLE)
             views.setViewVisibility(R.id.w_money_side, if (side) View.VISIBLE else View.GONE)
+            val noData = glance.offline?.let { it.lastGoodMs == null } == true // offline since the start: nothing was read, so say Unknown, not empty
             val rate = glance.incomePerDayMillions
-            val moneyText = glance.moneyMillions?.let { GlanceText.money(it) } ?: "-"
+            val moneyText = glance.moneyMillions?.let { GlanceText.money(it) } ?: if (noData) "Unknown" else "-"
             val rpText = glance.rp?.let { GlanceText.rp(it) } ?: ""
             val rpRateText = glance.rpPerDay?.let { GlanceText.rpRate(it) } ?: ""
             for (suffix in listOf(0, 1)) {
@@ -497,7 +566,7 @@ class SolWidget : AppWidgetProvider() {
                 views.setTextViewText(R.id.w_res_when, when1)
                 views.setTextColor(R.id.w_res_when, p.strong)
             }
-            views.setTextViewText(R.id.w_res_name, r?.name ?: "Nothing being researched")
+            views.setTextViewText(R.id.w_res_name, r?.name ?: if (noData) "Unknown" else "Nothing being researched")
             views.setTextColor(R.id.w_res_name, p.ink)
             views.setImageViewBitmap(R.id.w_res_bar, bar(r?.progress ?: 0.0, p.strong, p.track))
             views.setViewVisibility(R.id.w_res_bar, if (r?.progress != null) View.VISIBLE else View.INVISIBLE)
@@ -515,7 +584,7 @@ class SolWidget : AppWidgetProvider() {
                     views.setTextViewText(R.id.w_res2_when, when2)
                     views.setTextColor(R.id.w_res2_when, p.strong)
                 }
-                views.setTextViewText(R.id.w_res2_name, r2?.name ?: "Idle: pick a project")
+                views.setTextViewText(R.id.w_res2_name, r2?.name ?: if (noData) "Unknown" else "Idle: pick a project")
                 views.setTextColor(R.id.w_res2_name, if (r2 == null) p.amber else p.ink)
                 if (r2?.progress != null) views.setImageViewBitmap(R.id.w_res2_bar, bar(r2.progress, p.strong, p.track))
             }

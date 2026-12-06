@@ -74,7 +74,7 @@ fun LogosCard() {
             }
         }
         Text(
-            (if (okAt > 0) "Last updated: ${TimeText.stamp(okAt)}. " else "Not loaded yet. ") + local.solwatch.app.watch.LogoSchedule.nextText(metered),
+            (if (okAt > 0) "Last updated: ${TimeText.smart(okAt)}. " else "Not loaded yet. ") + local.solwatch.app.watch.LogoSchedule.nextText(metered),
             style = MaterialTheme.typography.bodySmall,
         )
         androidx.compose.material3.Button(

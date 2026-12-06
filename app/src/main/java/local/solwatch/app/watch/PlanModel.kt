@@ -23,7 +23,7 @@ class PlanFacts(
     val organicTargetT: Double? = null,
     /** Tonnes of mechanical supplies to hold over the buffer: typed figure, else today's upkeep, else an estimate from our own sites; null if none of those is known. */
     val mechanicalTargetT: Double? = null,
-    /** Tonnes of nuclear fuel to hold for the fission levels here (or planned, or one level at least) over the buffer. */
+    /** Tonnes of enriched uranium to hold for the fission levels here (or planned, or one level at least) over the buffer. */
     val fuelTargetT: Double? = null,
     /** The upkeep buffer in game days (real days x 24). */
     val bufferGameDays: Double = 48.0,
@@ -133,7 +133,7 @@ object PlanModel {
                 )),
                 Stage("Supplies until Phase 1", listOf(
                     Step("Organic supplies for the crew", Cond.Supply(PillarCheck.ORGANIC), hint = "Crew eat organic supplies from the day they land. A Colony start pod brings 365 days; if you ship crew yourself, ship their food too. The Kit planner counts it."),
-                    Step("Nuclear fuel for the first plant", Cond.Supply("nuclear_fuel"), hint = "A fission plant burns 0.01 t of nuclear fuel a level a game day, and without power nothing runs off Earth. Bring enough to last until the fuel refinery is built. The Kit planner counts it when you add fission levels."),
+                    Step("Enriched uranium for the first plant", Cond.Supply("nuclear_fuel"), hint = "A fission plant burns 0.01 t of enriched uranium a level a game day, and without power nothing runs off Earth. Bring enough to last until the fuel refinery is built. The Kit planner counts it when you add fission levels."),
                     Step("Mechanical supplies for upkeep and builds", Cond.Supply(PillarCheck.MECHANICAL), hint = "Builds and sites use mechanical supplies, and off Earth everything stops when they run out. Bring enough to last until Phase 1 is done. The Kit planner counts it."),
                 )),
             ),
@@ -142,7 +142,7 @@ object PlanModel {
             1, "Sustain", "Every pillar green: power, mechanical supplies, and organic supplies once there is crew.",
             listOf(
                 Stage("Power", listOf(
-                    Step("A fission plant", Cond.Plant("fission", 1), kit = "fission", hint = "A fission plant burns 0.01 t of nuclear fuel a level a game day, so bring fuel or build a fuel refinery."),
+                    Step("A fission plant", Cond.Plant("fission", 1), kit = "fission", hint = "A fission plant burns 0.01 t of enriched uranium a level a game day, so bring fuel or build a fuel refinery."),
                     Step("Power covers the place", Cond.PillarOk("power"), hint = "Add plant levels until the place gets all the power it needs. Off Earth, sites and crew run only as far as there is power."),
                 )),
                 Stage("Supplies", listOf(
@@ -245,7 +245,7 @@ object PlanModel {
 
     private fun plantStep(level: Int, why: String) = Step(
         "Fission plant, level $level", Cond.Plant("fission", level), kit = "fission",
-        hint = "$why Level $level is $level x 2 nuclear reactors and makes ${(level * PLANT_MW).toInt()} MW; it burns ${String.format(Locale.ROOT, "%.2f", level * KitPlanner.FUEL_T_PER_LEVEL_GAME_DAY)} t of nuclear fuel a game day. Plant levels add up across the plot." +
+        hint = "$why Level $level is $level x 2 nuclear reactors and makes ${(level * PLANT_MW).toInt()} MW; it burns ${String.format(Locale.ROOT, "%.2f", level * KitPlanner.FUEL_T_PER_LEVEL_GAME_DAY)} t of enriched uranium a game day. Plant levels add up across the plot." +
             if (level >= 6) " Above about 60 MW a fusion plant is an option: a fusion level makes ${FUSION_MW.toInt()} MW for 40 structures, 20 power units and 4 avionics, and needs the fusion_torch_drive research (its fuel is not verified)." else "",
     )
 
@@ -325,7 +325,7 @@ object PlanModel {
         if (recipes.any { it.output == "nuclear_fuel" && it.where == "surface" } && fuelChain.shipped.isEmpty()) goals1 += fuelGoal else {
             val lacks = fuelChain.shipped.joinToString(" and ") { nice(it.missingRaw ?: it.good).lowercase() }.ifEmpty { "kreep" }
             val who = fuelChain.shipped.mapNotNull { it.missingRaw ?: it.good }.flatMap { ChainPlanner.neighboursWith(placesBody, placeId, it) }.distinct()
-            notes1 += "Nuclear fuel cannot be made here: this plot has no deposit of $lacks, which the fuel refinery needs. " +
+            notes1 += "Enriched uranium cannot be made here: this plot has no deposit of $lacks, which the fuel refinery needs. " +
                 (if (who.isEmpty()) "Fuel has to be shipped in for good (the Kit planner counts it)." else "${who.joinToString(", ")} on this body can make it and send it by rail; otherwise ship it in (the Kit planner counts it).")
         }
         val orgGoal = ChainGoal("crew_supplies", "refinery", 1, "greenhouse")
@@ -399,7 +399,7 @@ object PlanModel {
         }
         fun fuelStep(s: Step) = if (s.cond is Cond.Supply && s.cond.goodId == "nuclear_fuel") s.copy(
             cond = Cond.Supply("nuclear_fuel", levels[1] ?: 1),
-            hint = "Fission plants burn 0.01 t of nuclear fuel a level a game day, and nothing off Earth runs without power. Bring enough for the ${levels[1] ?: 1} plant levels Phase 1 needs, until the fuel refinery is built. The Kit planner counts it when you add fission levels.",
+            hint = "Fission plants burn 0.01 t of enriched uranium a level a game day, and nothing off Earth runs without power. Bring enough for the ${levels[1] ?: 1} plant levels Phase 1 needs, until the fuel refinery is built. The Kit planner counts it when you add fission levels.",
         ) else s
         return phases.map { p ->
             when (p.id) {

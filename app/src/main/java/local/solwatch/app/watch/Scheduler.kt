@@ -15,6 +15,9 @@ class Scheduler {
     private val timers = HashMap<Check, Long>()
     private val holdUntil = HashMap<Check, Long>()
 
+    /** Short retry delays after a failed read (no network, server error). Unlike [holdUntil] they can be dropped when the network is back. */
+    private val failureHold = HashMap<Check, Long>()
+
     /** Checks due now, in the order they should be read. */
     fun due(nowMs: Long, set: IntervalSet): List<Check> =
         Check.values()
@@ -29,6 +32,17 @@ class Scheduler {
         lastDone[c] = nowMs
         timers[c]?.let { if (it <= nowMs) timers.remove(c) }
         holdUntil.remove(c)
+        failureHold.remove(c)
+    }
+
+    /** Try [c] again after a failed read, not before [untilMs] (or sooner, see [clearFailureHolds]). */
+    fun postponeAfterFailure(c: Check, untilMs: Long) {
+        failureHold[c] = maxOf(untilMs, failureHold[c] ?: 0L)
+    }
+
+    /** The network is back: read the checks that were only waiting out a failure delay right away. Pauses and rate limits stay. */
+    fun clearFailureHolds() {
+        failureHold.clear()
     }
 
     /** Don't try [c] again before [untilMs] (pause, rate limit, outage). */
@@ -51,6 +65,6 @@ class Scheduler {
         val last = lastDone[c]
         val byInterval = if (last == null) Long.MIN_VALUE else last + sec * 1000L
         val at = minOf(byInterval, timers[c] ?: Long.MAX_VALUE)
-        return maxOf(at, holdUntil[c] ?: Long.MIN_VALUE)
+        return maxOf(at, holdUntil[c] ?: Long.MIN_VALUE, failureHold[c] ?: Long.MIN_VALUE)
     }
 }

@@ -27,7 +27,7 @@ import local.solwatch.app.data.KeyFile
 import local.solwatch.app.service.Graph
 import local.solwatch.app.watch.StoredAlert
 
-private fun time(ms: Long) = TimeText.stamp(ms, seconds = true)
+private fun time(ms: Long) = TimeText.smart(ms, seconds = true)
 
 @Composable
 fun MainScreen(padding: PaddingValues, onOpenSetup: () -> Unit = {}) {
@@ -37,6 +37,7 @@ fun MainScreen(padding: PaddingValues, onOpenSetup: () -> Unit = {}) {
     var history by remember { mutableStateOf<List<StoredAlert>>(emptyList()) }
     val running by Graph.running
     val status by Graph.status
+    val offline = Graph.glance.value.offline
     var attention by remember { mutableStateOf<Pair<Long, List<local.solwatch.app.watch.AttentionLine>>?>(null) }
     LaunchedEffect(status, running) {
         history = withContext(Dispatchers.IO) { Graph.store(context).recentAlerts(5) }
@@ -65,6 +66,7 @@ fun MainScreen(padding: PaddingValues, onOpenSetup: () -> Unit = {}) {
             Card(modifier = Modifier.fillMaxWidth().clickable { onOpenSetup() }) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(line, style = MaterialTheme.typography.titleMedium, color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                    offline?.let { Text(local.solwatch.app.watch.ConnectionText.line(it) { ms -> time(ms) }, color = MaterialTheme.colorScheme.error) }
                     status?.let { s ->
                         s.stoppedBecause?.let { Text("Held back: $it", color = MaterialTheme.colorScheme.error) }
                         s.storeError?.let { Text("Could not save: $it", color = MaterialTheme.colorScheme.error) }
@@ -75,7 +77,7 @@ fun MainScreen(padding: PaddingValues, onOpenSetup: () -> Unit = {}) {
         }
 
         attention?.let { (at, lines) ->
-            item(key = "attention") { AttentionCard(lines, at, running) }
+            item(key = "attention") { AttentionCard(lines, at, running, offline) }
         }
 
         item { Text("Latest alerts (all of them are in the History tab)", style = MaterialTheme.typography.titleMedium) }
@@ -107,9 +109,14 @@ internal fun Section(title: String, content: @Composable () -> Unit) {
 
 /** Problems that are still true now (crew, supplies, life support, incoming fleets). Empty: one quiet line. */
 @Composable
-private fun AttentionCard(lines: List<local.solwatch.app.watch.AttentionLine>, checkedAtMs: Long, running: Boolean) {
-    val checked = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(checkedAtMs))
+private fun AttentionCard(lines: List<local.solwatch.app.watch.AttentionLine>, checkedAtMs: Long, running: Boolean, offline: local.solwatch.app.watch.ConnectionProblem? = null) {
+    val checked = TimeText.smart(checkedAtMs)
     val tail = if (running) "Checked $checked." else "Last checked $checked. Watching is stopped, so this may be out of date."
+    if (lines.isEmpty() && offline != null) {
+        val why = if (offline.phone) "the phone is offline" else "the game is not answering"
+        Text("Can't tell right now: $why. The last clear check was at $checked.", style = MaterialTheme.typography.bodySmall)
+        return
+    }
     if (lines.isEmpty()) {
         Text("All clear: nothing needs attention right now. $tail", style = MaterialTheme.typography.bodySmall)
         return

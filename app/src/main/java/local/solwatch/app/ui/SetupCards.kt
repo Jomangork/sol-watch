@@ -122,7 +122,7 @@ fun WatchingCard(keySaved: Boolean) {
         val metered by rememberMetered(context)
         Text("Using the ${network.activeName(metered)} right now (change them in Settings, Checks).", style = MaterialTheme.typography.bodySmall)
         status?.let { s ->
-            Text("Last check: ${TimeText.stamp(s.lastStepWallMs, seconds = true)}, ${s.lastReads} reads, ${s.lastAlerts} new alerts, ${s.totalReads} reads since start.")
+            Text("Last check: ${TimeText.smart(s.lastStepWallMs, seconds = true)}, ${s.lastReads} reads, ${s.lastAlerts} new alerts, ${s.totalReads} reads since start.")
             s.stoppedBecause?.let { Text("Held back: $it", color = MaterialTheme.colorScheme.error) }
             s.storeError?.let { Text("Could not save: $it", color = MaterialTheme.colorScheme.error) }
             s.loopError?.let { Text("Problem: $it", color = MaterialTheme.colorScheme.error) }

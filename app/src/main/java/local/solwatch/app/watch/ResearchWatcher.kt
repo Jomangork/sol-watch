@@ -31,6 +31,7 @@ class ResearchWatcher(
     private var known: Set<String> = emptySet()
     private var currentTechId: String? = null
     private var currentStartDay: Double? = null
+    private var currentCompleteDay: Double? = null
     private var warn: Warn? = null
     private var idleWait: IdleWait? = null
     private var pendingStart: PendingStart? = null
@@ -42,10 +43,10 @@ class ResearchWatcher(
     private data class IdleWait(val finished: List<String>, val sinceMs: Long)
 
     /** The running project vanished without being listed as finished: held a little, because a new project may follow (one switched alert) or the finish may just be listed late. */
-    private data class PendingStop(val techId: String, val startDay: Double?, val sinceMs: Long)
+    private data class PendingStop(val techId: String, val startDay: Double?, val sinceMs: Long, val completeDay: Double = Double.NaN)
 
     /** A new project started right after another one, before the game listed the old one as finished: held back so both go out as ONE alert. */
-    private data class PendingStart(val prevTechId: String, val techId: String, val text: String, val gameDay: Double, val realMs: Long, val key: String, val sinceMs: Long)
+    private data class PendingStart(val prevTechId: String, val techId: String, val text: String, val gameDay: Double, val realMs: Long, val key: String, val sinceMs: Long, val prevCompleteDay: Double = Double.NaN)
 
     /** New data arrived. Returns the alerts that should fire now (possibly none). */
     fun update(
@@ -64,6 +65,7 @@ class ResearchWatcher(
             known = snapshot.known
             currentTechId = techId
             currentStartDay = job?.startDay
+            currentCompleteDay = job?.completeDay
             lastQueue = queue
             scheduleWarning(job, clock)
             seeded = true
@@ -110,13 +112,16 @@ class ResearchWatcher(
                 pendingStop = null
                 if (stop.techId == job.techId) {
                     out += make("research_started", Priority.LOW, "Research started", startText ?: "", gd, rm, key)
+                } else if (ranItsCourse(stop.completeDay, stop.sinceMs, clock)) {
+                    // it ran to its due time but was never listed as finished (a failure investigation is not): say it finished
+                    out += make("research_finished", Priority.NORMAL, "Research finished", "${names.name(stop.techId)} finished. ${startText ?: ""}".trim(), gd, rm, key.replace("research:started:", "research:finished:"))
                 } else {
                     // stopped, then something else started: ONE alert
                     out += make("research_switched", Priority.NORMAL, "Research switched", "Stopped ${names.name(stop.techId)}. ${startText ?: ""}".trim(), gd, rm, key.replace("research:started:", "research:switched:"))
                 }
             } else if (currentTechId != null && currentTechId != job.techId && finishedIds.isEmpty()) {
                 // the old project was replaced by a new one but is not listed as finished yet: wait a little for it, then say what happened in one alert
-                pendingStart = PendingStart(currentTechId!!, job.techId, startText ?: "Started ${names.name(job.techId)}.", gd, rm, key, nowMs)
+                pendingStart = PendingStart(currentTechId!!, job.techId, startText ?: "Started ${names.name(job.techId)}.", gd, rm, key, nowMs, currentCompleteDay ?: Double.NaN)
             } else {
                 out += make("research_started", Priority.LOW, "Research started", startText ?: "", gd, rm, key)
             }
@@ -128,7 +133,7 @@ class ResearchWatcher(
             if (finishedIds.isNotEmpty() && queue.isNotEmpty()) {
                 idleWait = IdleWait(finishedIds, nowMs)
             } else if (finishedIds.isEmpty() && currentTechId != null) {
-                if (pendingStop == null) pendingStop = PendingStop(currentTechId!!, currentStartDay, nowMs)
+                if (pendingStop == null) pendingStop = PendingStop(currentTechId!!, currentStartDay, nowMs, currentCompleteDay ?: Double.NaN)
             }
             val waiting = idleWait
             if (waiting != null && queue.isEmpty()) {
@@ -140,6 +145,7 @@ class ResearchWatcher(
         known = snapshot.known
         currentTechId = techId
         currentStartDay = job?.startDay
+            currentCompleteDay = job?.completeDay
         lastQueue = queue
         scheduleWarning(job, clock)
         return fireOnce(out)
@@ -175,15 +181,19 @@ class ResearchWatcher(
 
         pendingStart?.let { p ->
             if (nowMs - p.sinceMs >= graceMs) {
-                pendingStart = null // the old project never showed as finished: it was replaced by another, so say that, once
-                out += make("research_switched", Priority.NORMAL, "Research switched", "Stopped ${names.name(p.prevTechId)}. ${p.text}", p.gameDay, p.realMs, p.key.replace("research:started:", "research:switched:"))
+                pendingStart = null // the old project never showed as finished: it was replaced by another (or ran to its due time unlisted), so say which, once
+                if (ranItsCourse(p.prevCompleteDay, p.sinceMs, clock)) {
+                    out += make("research_finished", Priority.NORMAL, "Research finished", "${names.name(p.prevTechId)} finished. ${p.text}", p.gameDay, p.realMs, p.key.replace("research:started:", "research:finished:"))
+                } else out += make("research_switched", Priority.NORMAL, "Research switched", "Stopped ${names.name(p.prevTechId)}. ${p.text}", p.gameDay, p.realMs, p.key.replace("research:started:", "research:switched:"))
             }
         }
 
         pendingStop?.let { p ->
             if (nowMs - p.sinceMs >= graceMs) {
-                pendingStop = null // nothing followed and it never showed as finished: it stopped, and the lab is idle
-                out += make(
+                pendingStop = null // nothing followed and it never showed as finished: it stopped (or ran to its due time unlisted), and the lab is idle
+                if (ranItsCourse(p.completeDay, p.sinceMs, clock)) {
+                    out += make("research_idle", Priority.NORMAL, "Research lab idle", "${names.name(p.techId)} finished and nothing else started. The lab is idle: queue new research.", gameNow, nowMs, "research:idle:${p.techId}:${r3(p.startDay ?: Double.NaN)}")
+                } else out += make(
                     "research_stopped", Priority.NORMAL, "Research stopped", "Research on ${names.name(p.techId)} stopped. The lab is idle.",
                     gameNow, nowMs, "research:stopped:${p.techId}:${r3(p.startDay ?: Double.NaN)}",
                 )
@@ -203,6 +213,7 @@ class ResearchWatcher(
         put("known", JSONArray(known.sorted()))
         put("currentTechId", currentTechId ?: JSONObject.NULL)
         put("currentStartDay", num(currentStartDay))
+        put("currentCompleteDay", num(currentCompleteDay))
         warn?.let {
             put(
                 "warn",
@@ -210,10 +221,10 @@ class ResearchWatcher(
                     .put("atMs", it.atMs).put("completeMs", it.completeMs),
             )
         }
-        pendingStop?.let { put("pendingStop", JSONObject().put("techId", it.techId).put("startDay", num(it.startDay)).put("sinceMs", it.sinceMs)) }
+        pendingStop?.let { put("pendingStop", JSONObject().put("techId", it.techId).put("startDay", num(it.startDay)).put("sinceMs", it.sinceMs).put("completeDay", num(it.completeDay))) }
         idleWait?.let { put("idleWait", JSONObject().put("finished", JSONArray(it.finished)).put("sinceMs", it.sinceMs)) }
         pendingStart?.let {
-            put("pendingStart", JSONObject().put("prevTechId", it.prevTechId).put("techId", it.techId).put("text", it.text).put("gameDay", num(it.gameDay)).put("realMs", it.realMs).put("key", it.key).put("sinceMs", it.sinceMs))
+            put("pendingStart", JSONObject().put("prevTechId", it.prevTechId).put("techId", it.techId).put("text", it.text).put("gameDay", num(it.gameDay)).put("realMs", it.realMs).put("key", it.key).put("sinceMs", it.sinceMs).put("prevCompleteDay", num(it.prevCompleteDay)))
         }
         put(
             "lastQueue",
@@ -235,13 +246,14 @@ class ResearchWatcher(
         known = strings(o.optJSONArray("known")).toSet()
         currentTechId = if (o.isNull("currentTechId")) null else o.optString("currentTechId")
         currentStartDay = if (o.isNull("currentStartDay")) null else o.optDouble("currentStartDay")
+        currentCompleteDay = if (o.isNull("currentCompleteDay")) null else o.optDouble("currentCompleteDay")
         warn = o.optJSONObject("warn")?.let {
             Warn(it.getString("techId"), it.optDouble("completeDay"), it.getLong("atMs"), it.getLong("completeMs"))
         }
         idleWait = o.optJSONObject("idleWait")?.let { IdleWait(strings(it.optJSONArray("finished")), it.getLong("sinceMs")) }
-        pendingStop = o.optJSONObject("pendingStop")?.let { PendingStop(it.getString("techId"), if (it.isNull("startDay")) null else it.optDouble("startDay"), it.getLong("sinceMs")) }
+        pendingStop = o.optJSONObject("pendingStop")?.let { PendingStop(it.getString("techId"), if (it.isNull("startDay")) null else it.optDouble("startDay"), it.getLong("sinceMs"), it.optDouble("completeDay", Double.NaN)) }
         pendingStart = o.optJSONObject("pendingStart")?.let {
-            PendingStart(it.optString("prevTechId", ""), it.getString("techId"), it.getString("text"), it.optDouble("gameDay"), it.getLong("realMs"), it.getString("key"), it.getLong("sinceMs"))
+            PendingStart(it.optString("prevTechId", ""), it.getString("techId"), it.getString("text"), it.optDouble("gameDay"), it.getLong("realMs"), it.getString("key"), it.getLong("sinceMs"), it.optDouble("prevCompleteDay", Double.NaN))
         }
         lastQueue = o.optJSONArray("lastQueue")?.let { arr ->
             (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.map {
@@ -256,6 +268,10 @@ class ResearchWatcher(
     }
 
     // ---- helpers ----
+
+    /** True when the project that vanished had reached its due time (within 2 minutes) when it was last seen to be gone: it finished, it was not stopped. */
+    private fun ranItsCourse(completeDay: Double, seenGoneMs: Long, clock: GameClock): Boolean =
+        !completeDay.isNaN() && seenGoneMs >= clock.realMsFor(completeDay) - 120_000
 
     private fun scheduleWarning(job: ResearchJob?, clock: GameClock) {
         if (job == null || job.completeDay.isNaN()) {

@@ -48,8 +48,60 @@ class Runner(
     private val phoneOffline: () -> Boolean = { false },
     /** Called with a one-line note about the connection, for the Support report. */
     private val connectionNote: (Long, String) -> Unit = { _, _ -> },
+    /** True when the phone's network changed (lost, or a new one came up) at or after the given time. */
+    private val networkChangedSince: (Long) -> Boolean = { false },
 ) {
     private var downBlamedOnPhone = false
+
+    /** When the current run of failed reads began, and when a read last worked (wall clock, Unix ms). */
+    private var failingSinceMs: Long? = null
+    private var lastGoodMs: Long? = null
+
+    /** Set when reads went down while the phone looked fine: the verdict (phone or game server) waits [ConnectionState.HOLD_MS]. */
+    private var pendingDownMs: Long? = null
+
+    /** What the user is told is wrong with reading the game; null when all is well or the verdict is still on hold. */
+    private var problem: ConnectionProblem? = null
+
+    fun connectionProblem(): ConnectionProblem? = problem
+
+    /**
+     * Before the verdict, when the very first reads of this run failed (nothing read yet): the screens say at once that the game cannot
+     * be reached. No alert goes out until the real verdict. After any good read this is null.
+     */
+    private fun provisionalProblem(): ConnectionProblem? {
+        val since = failingSinceMs ?: return null
+        if (lastGoodMs != null || problem != null) return null
+        return ConnectionProblem(since, phone = phoneOffline(), lastGoodMs = null, provisional = true)
+    }
+
+    private fun blameThePhone() {
+        // The phone has no connection: not the game's fault. A quiet line for the history only (Low priority = no notification).
+        pendingDownMs = null
+        downBlamedOnPhone = true
+        problem = ConnectionProblem(failingSinceMs ?: wallMs(), phone = true, lastGoodMs = lastGoodMs)
+        connectionNote(wallMs(), "connection: reads failing, the phone has no connection (not blamed on the game server)")
+        alerts += outageAlert(
+            "phone_offline", "Phone offline", "The phone has no connection, so the game could not be reached. Reads resume when it is back.", Priority.LOW,
+        )
+    }
+
+    /** Called on every read while reads are failing: ends the hold with a verdict once the phone's loss shows or the time is up. */
+    private fun settlePendingDown() {
+        val since = pendingDownMs ?: return
+        val now = wallMs()
+        if (phoneOffline() || networkChangedSince(failingSinceMs ?: since)) {
+            blameThePhone()
+        } else if (now - since >= ConnectionState.HOLD_MS) {
+            pendingDownMs = null
+            downBlamedOnPhone = false
+            problem = ConnectionProblem(failingSinceMs ?: since, phone = false, lastGoodMs = lastGoodMs)
+            connectionNote(now, "connection: game server not answering, the phone has a connection")
+            alerts += outageAlert(
+                "server_unreachable", "Server unreachable", "The game server isn't answering. Alerts may be late until it is back.",
+            )
+        }
+    }
 
     data class Step(
         val alerts: List<Alert>,
@@ -86,6 +138,7 @@ class Runner(
             wallMs(), meInfo, snapshot?.job, snapshot?.job?.let { nameOf(it.techId) }, lastCraft, clock,
             job2 = snapshot?.job2, tech2Name = snapshot?.job2?.let { nameOf(it.techId) }, slot2 = research2Watch.slotSeen,
             breakIns = snapshot?.breakIns, nextTryDay = breakInWatch.nextTryDay, attention = attention.lines().map { it.title },
+            offline = problem ?: provisionalProblem(),
         ) { id -> placeNames[id] ?: GlanceText.tidy(id) }
     }
 
@@ -98,7 +151,18 @@ class Runner(
     private var stepNo = 0
     private var queueStep = -1
 
+    /** Set from another thread when Android reports a working network again: the next step drops the failure delays and reads at once. */
+    @Volatile private var networkBackFlag = false
+
+    fun networkBack() {
+        networkBackFlag = true
+    }
+
     fun step(set: IntervalSet): Step {
+        if (networkBackFlag) {
+            networkBackFlag = false
+            scheduler.clearFailureHolds()
+        }
         stepNo++
         val gap = if (firstStep) {
             firstStep = false
@@ -928,33 +992,42 @@ class Runner(
     private fun read(path: String, owner: Check, optional: Boolean = false): ApiResult? {
         val result = api.get(path)
         if (result !is ApiResult.Paused) reads++
-        when (outage.record(result)) {
-            OutageTracker.Event.WENT_DOWN -> if (phoneOffline()) {
-                // The phone has no connection: not the game's fault. A quiet line for the history only (Low priority = no notification).
-                downBlamedOnPhone = true
-                connectionNote(wallMs(), "connection: reads failing, the phone has no connection (not blamed on the game server)")
-                alerts += outageAlert(
-                    "phone_offline", "Phone offline", "The phone has no connection, so the game could not be reached. Reads resume when it is back.", Priority.LOW,
-                )
-            } else {
-                downBlamedOnPhone = false
-                connectionNote(wallMs(), "connection: game server not answering, the phone has a connection")
-                alerts += outageAlert(
-                    "server_unreachable", "Server unreachable", "The game server isn't answering. Alerts may be late until it is back.",
-                )
-            }
-            OutageTracker.Event.RECOVERED -> if (downBlamedOnPhone) {
-                downBlamedOnPhone = false
-                connectionNote(wallMs(), "connection: reads working again (after the phone was offline)")
-                alerts += outageAlert("phone_online", "Phone back online", "Reads to the game work again.", Priority.LOW)
-            } else {
-                connectionNote(wallMs(), "connection: game server answering again")
-                alerts += outageAlert(
-                    "server_recovered", "Server reachable again", "The game server is answering again.",
-                )
+        when (result) {
+            is ApiResult.Ok, is ApiResult.NotModified -> { failingSinceMs = null; lastGoodMs = wallMs() }
+            is ApiResult.NetworkError, is ApiResult.ServerError -> if (failingSinceMs == null) failingSinceMs = wallMs()
+            else -> Unit
+        }
+        val event = outage.record(result)
+        when (event) {
+            OutageTracker.Event.WENT_DOWN ->
+                if (phoneOffline()) blameThePhone()
+                else {
+                    // The phone still looks fine, but Android can report its loss a few seconds after the first failed reads (seen 4 Dec:
+                    // Wi-Fi left, the server was blamed 14 s before the loss showed). Hold the verdict for a short while.
+                    pendingDownMs = wallMs()
+                    connectionNote(wallMs(), "connection: reads failing, the phone has a connection; waiting before blaming the game server")
+                }
+            OutageTracker.Event.RECOVERED -> when {
+                pendingDownMs != null -> {
+                    // Back before any verdict: nothing to tell the user.
+                    pendingDownMs = null
+                    connectionNote(wallMs(), "connection: reads failed briefly, then worked again (no alert)")
+                }
+                downBlamedOnPhone -> {
+                    downBlamedOnPhone = false
+                    problem = null
+                    connectionNote(wallMs(), "connection: reads working again (after the phone was offline)")
+                    alerts += outageAlert("phone_online", "Phone back online", "Reads to the game work again.", Priority.LOW)
+                }
+                else -> {
+                    problem = null
+                    connectionNote(wallMs(), "connection: game server answering again")
+                    alerts += outageAlert("server_recovered", "Server reachable again", "The game server is answering again.")
+                }
             }
             OutageTracker.Event.NONE -> Unit
         }
+        if (event != OutageTracker.Event.RECOVERED) settlePendingDown()
         val now = time.nowMs()
         return when (result) {
             is ApiResult.Ok, is ApiResult.NotModified -> {
@@ -1015,7 +1088,7 @@ class Runner(
                 null
             }
             is ApiResult.NetworkError, is ApiResult.ServerError -> {
-                if (!optional) scheduler.postpone(owner, now + FAILURE_RETRY_MS)
+                if (!optional) scheduler.postponeAfterFailure(owner, now + FAILURE_RETRY_MS)
                 null
             }
         }

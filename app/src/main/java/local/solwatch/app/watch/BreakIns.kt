@@ -101,7 +101,7 @@ class BreakInWatch(private val store: Store? = null) {
             if (seeded && before != null && t < before) {
                 if (t == 0) nextTryDay = day + 1.0
                 val back = if (t == 0) {
-                    val at = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(clock.realMsFor(day + 1.0)))
+                    val at = local.solwatch.app.ui.TimeText.smart(clock.realMsFor(day + 1.0), nowMs)
                     " Next try about $at (one game day after you used it)."
                 } else ""
                 out += Alert(

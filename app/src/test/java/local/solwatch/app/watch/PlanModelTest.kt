@@ -107,8 +107,8 @@ class PlanModelTest {
         fun ind(fuel: Double) = """{"industry":{"sites":[],"stock":[{"regionId":"y/a","goodId":"nuclear_fuel","qty":$fuel,"rate":0}]},"power":{"plants":[{"id":1,"placeId":"y/a","kind":"fission","level":10,"buildingLevel":null}],"places":[]}}"""
         // 10 levels x 0.01 t x 48 game days = 4.8 t
         fun run(f: Double) = PlanModel.evaluate(PlanFacts.parse("y/a", true, ind(f), """{"sustainment":[]}""", null, null, KitSettings(bufferDays = 2)))
-        assertEquals(StepState.DONE, step(run(5.0), "Nuclear fuel for the first plant").state)
-        val low = step(run(1.0), "Nuclear fuel for the first plant")
+        assertEquals(StepState.DONE, step(run(5.0), "Enriched uranium for the first plant").state)
+        val low = step(run(1.0), "Enriched uranium for the first plant")
         assertEquals(StepState.TODO, low.state)
         assertTrue(low.now, low.now.contains("4.8"))
     }
