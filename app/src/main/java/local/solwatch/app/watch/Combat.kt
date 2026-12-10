@@ -8,6 +8,8 @@ import org.json.JSONObject
 data class FleetMove(
     val id: Long, val companyId: Long, val fromId: String, val toId: String, val units: Map<String, Int>,
     val departDay: Double, val arriveDay: Double, val turnedFrom: String?,
+    /** Transponder off ("running dark"): the game shows it to rivals as unidentified ships. */
+    val dark: Boolean = false,
 )
 
 /** What `/fleets/map` says. Battles, engagements, sieges and wrecks stay as raw items: only battles have a known shape. */
@@ -26,7 +28,51 @@ class CombatContext(
     /** Our alliance is marked hostile by someone: then even Earth and Moon space is not safe. */
     val marked: Boolean,
     val ignore: IgnoreSettings = IgnoreSettings(),
+    /** Our alliance's marks on other companies (`/alliance` `alliance.standings`): company id -> `ally`, `friendly`, `rival` or `blocked`. */
+    val marks: Map<Long, String> = emptyMap(),
+    /** We are on the UEG's terrorist list (`/ueg` `terrorists`): then the UEG Navy comes for us. */
+    val branded: Boolean = false,
+    /** Game day fighting is allowed in Earth and Moon space (`/company` `earthFightDay`); null = the calendar's fallback day. */
+    val earthFightDay: Double? = null,
 )
+
+/** The UEG's own navy: company #42, named exactly "UEG Navy" (the player alliance navy "[UEG] Navy" is someone else). */
+object UegNavy {
+    const val ID = 42L
+    const val NAME = "UEG Navy"
+    fun isIt(companyId: Long, names: Map<Long, String>): Boolean =
+        names[companyId]?.let { it == NAME } ?: (companyId == ID)
+}
+
+/** How an armed fleet bound for one of our places should be told (d25: the game's own rules instead of the Earth and Moon switch). */
+enum class FleetCall { QUIET, ALLY, FRIENDLY, RIVAL, NEUTRAL, DARK }
+
+/**
+ * The d25 rule, in order (glossary: `ueg-navy`, `ueg-space`, `guard-targets`, `transponder`):
+ *  - our alliance and its navy: ALLY (a quiet notice);
+ *  - the UEG Navy: QUIET unless we are branded or marked hostile (it sorties only against terrorists);
+ *  - anyone bound for Earth or Moon space: QUIET until the Earth-fight day, unless we are branded or marked hostile;
+ *  - running dark: DARK; our alliance's mark Rival: RIVAL; Ally or Friendly mark: FRIENDLY (quiet); no mark or Blocked: NEUTRAL.
+ */
+fun fleetCall(m: FleetMove, ctx: CombatContext, gameNow: Double): FleetCall {
+    if (m.companyId in ctx.friends) return FleetCall.ALLY
+    val exposed = ctx.marked || ctx.branded
+    if (UegNavy.isIt(m.companyId, ctx.companyNames) && !exposed) return FleetCall.QUIET
+    if (inPeacefulSpace(m.toId, ctx, gameNow) && !exposed) return FleetCall.QUIET
+    if (m.dark) return FleetCall.DARK
+    return when (ctx.marks[m.companyId]) {
+        "rival" -> FleetCall.RIVAL
+        "ally", "friendly" -> FleetCall.FRIENDLY
+        else -> FleetCall.NEUTRAL
+    }
+}
+
+/** Earth and Moon space before the day the UEG lets fleets fight there. */
+fun inPeacefulSpace(toId: String, ctx: CombatContext, gameNow: Double): Boolean {
+    if (ctx.placeBodies[toId] !in CombatWatcher.SAFE_BODIES) return false
+    val fightDay = ctx.earthFightDay ?: Calendar.EARTH_FIGHT_FALLBACK_DAY
+    return gameNow.isNaN() || gameNow < fightDay
+}
 
 object CombatParse {
     fun fleetMap(body: String): FleetMapData {
@@ -41,6 +87,7 @@ object CombatParse {
                     m.optLong("id"), m.optLong("companyId", -1), m.optString("fromId", ""), m.optString("toId", ""), units(m.optJSONObject("units")),
                     m.optDouble("departDay", Double.NaN), m.optDouble("arriveDay", Double.NaN),
                     m.optString("turnedFrom", "").ifEmpty { diverted },
+                    dark = m.optBoolean("dark", false),
                 )
             }
         }
@@ -104,7 +151,11 @@ object CombatParse {
         return out
     }
 
-    class Alliance(val memberIds: Set<Long>, val names: Map<Long, String>, val hostileMarked: Boolean, val name: String = "")
+    class Alliance(
+        val memberIds: Set<Long>, val names: Map<Long, String>, val hostileMarked: Boolean, val name: String = "",
+        /** Our alliance's marks on companies (`alliance.standings`, subjectKind company): id -> ally, friendly, rival or blocked. */
+        val marks: Map<Long, String> = emptyMap(),
+    )
 
     /** `/alliance`: who our allies are (members of our alliance) and whether we are marked hostile. */
     fun alliance(body: String): Alliance {
@@ -122,7 +173,34 @@ object CombatParse {
             }
         }
         val allianceName = o.optJSONObject("alliance")?.optString("name", "")?.trim()?.takeIf { it != "null" }.orEmpty()
-        return Alliance(ids, names, (o.optJSONArray("hostileMarks")?.length() ?: 0) > 0, allianceName)
+        val marks = LinkedHashMap<Long, String>()
+        o.optJSONObject("alliance")?.optJSONArray("standings")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val st = arr.optJSONObject(i) ?: continue
+                if (st.optString("subjectKind", "company") != "company") continue
+                val id = st.optLong("subjectId", -1)
+                val tier = st.optString("tier", "").lowercase()
+                if (id >= 0 && tier.isNotEmpty() && tier != "null") {
+                    marks[id] = tier
+                    st.optString("name", "").takeIf { it.isNotEmpty() && it != "null" }?.let { names.putIfAbsent(id, it) }
+                }
+            }
+        }
+        return Alliance(ids, names, (o.optJSONArray("hostileMarks")?.length() ?: 0) > 0, allianceName, marks)
+    }
+
+    /**
+     * `/ueg` `terrorists`: whether we are on the UEG's terrorist list. The list was empty in every sample (2 Nov to 6 Dec), so its item
+     * shape is unknown: a bare number, or an object whose `companyId` or `id` is ours, counts.
+     */
+    fun branded(body: String, myId: Long): Boolean {
+        val arr = JSONObject(body).optJSONArray("terrorists") ?: return false
+        for (i in 0 until arr.length()) {
+            val x = arr.opt(i)
+            if (x is Number && x.toLong() == myId) return true
+            if (x is JSONObject && (x.optLong("companyId", -1) == myId || x.optLong("id", -1) == myId)) return true
+        }
+        return false
     }
 
     /** `/discoveries`: true when we are marked hostile to any alliance (`hostileTo`, while the marks run). */
@@ -259,8 +337,9 @@ internal fun siegeText(o: JSONObject, ctx: CombatContext, ended: Boolean): Strin
  * Rival warships heading for our places, and battles that involve us. Pure logic. Rules from the old bridge:
  *  - an incoming fleet is a security alert: it is announced even on the very first look, but only once
  *    (a move is remembered by id and destination, so a diverted fleet is announced again);
- *  - ignored: our own and our allies' fleets, fleets with no warships (units with role combat or capital),
- *    targets that are not our places, and Earth and Moon space unless we are marked hostile;
+ *  - ignored: our own fleets, fleets with no warships (units with role combat or capital), targets that are not our places;
+ *  - the rest follow [fleetCall] (d25): allies and Friendly/Ally marks get a quiet notice, the UEG Navy and anything bound for Earth and
+ *    Moon space before the Earth-fight day stay quiet unless we are branded or marked hostile, Rival marks and dark fleets say so;
  *  - battles and other combat items are recorded silently the first time; later ones are announced only if they name us or an ally.
  */
 class CombatWatcher {
@@ -274,15 +353,16 @@ class CombatWatcher {
         val gameNow = clock?.gameDayAt(nowMs) ?: Double.NaN
 
         fun ignored(m: FleetMove) = ctx.ignore.companyIgnored(m.companyId, ctx.companyNames) || ctx.ignore.placeIgnored(m.toId, ctx.placeNames)
+        val held = HashSet<String>() // kept quiet by a rule that can lift (Earth-fight day, being branded): not remembered, so it is told later
         for (m in data.moves) {
             val key = "${m.id}>${m.toId}"
             if (key in moves) continue
             if (m.companyId == ctx.myId || m.toId !in ctx.ourPlaces || ignored(m)) continue
-            val ally = m.companyId in ctx.friends // our alliance's members and its navy: a quiet notice, never an alarm
             val armed = m.units.filterKeys { it in ctx.warUnits }
             if (armed.isEmpty()) continue
-            val safe = ctx.ignore.earthMoon && ctx.placeBodies[m.toId] in SAFE_BODIES
-            if (safe && !ctx.marked) continue
+            val call = fleetCall(m, ctx, gameNow)
+            if (call == FleetCall.QUIET) { held += key; continue }
+            val safe = ctx.placeBodies[m.toId] in SAFE_BODIES
             val who = ctx.companyNames[m.companyId] ?: "Company #${m.companyId}"
             val what = unitsText(armed, ctx.unitNames)
             val arrive = if (m.arriveDay.isNaN() || clock == null) "" else {
@@ -294,17 +374,40 @@ class CombatWatcher {
             } else {
                 "is sending $what from ${placeText(m.fromId, ctx.placeNames)} to our ${placeText(m.toId, ctx.placeNames)}."
             }
-            val note = if (safe) " We are marked hostile, so we can be attacked even here." else ""
-            out += if (ally) Alert(
-                "ally_fleet", Priority.NORMAL, "Allied fleet", "$who $route$arrive", gameNow, nowMs,
-                "ally:$key", "/fleets/map", "Combat",
-            ) else Alert(
-                "incoming_fleet", Priority.URGENT, "Incoming fleet", "$who $route$arrive$note", gameNow, nowMs,
-                "incoming:$key", "/fleets/map", "Combat",
-            )
+            val note = when {
+                !safe -> ""
+                ctx.branded -> " We are branded terrorists, so we can be attacked even here."
+                ctx.marked -> " We are marked hostile, so we can be attacked even here."
+                else -> " Fighting is allowed in Earth and Moon space now; an attack here costs them 25 UEG standing."
+            }
+            val markText = ctx.marks[m.companyId]?.let { " (marked ${it.replaceFirstChar { c -> c.uppercase() }} by our alliance)" } ?: ""
+            out += when (call) {
+                FleetCall.ALLY -> Alert(
+                    "ally_fleet", Priority.NORMAL, "Allied fleet", "$who $route$arrive", gameNow, nowMs,
+                    "ally:$key", "/fleets/map", "Combat",
+                )
+                FleetCall.FRIENDLY -> Alert(
+                    "friendly_fleet", Priority.NORMAL, "Friendly fleet", "$who$markText $route$arrive$note", gameNow, nowMs,
+                    "friendly:$key", "/fleets/map", "Combat",
+                )
+                FleetCall.RIVAL -> Alert(
+                    "incoming_fleet", Priority.URGENT, "Incoming fleet from a rival", "$who$markText $route$arrive$note", gameNow, nowMs,
+                    "incoming:$key", "/fleets/map", "Combat",
+                )
+                FleetCall.DARK -> Alert(
+                    "incoming_fleet", Priority.URGENT, "Fleet running dark",
+                    "$who (transponder off)$markText $route$arrive$note",
+                    gameNow, nowMs, "incoming:$key", "/fleets/map", "Combat",
+                )
+                else -> Alert(
+                    "incoming_fleet", Priority.URGENT, "Incoming fleet", "$who$markText $route$arrive$note", gameNow, nowMs,
+                    "incoming:$key", "/fleets/map", "Combat",
+                )
+            }
         }
-        // an ignored fleet is not remembered as announced, so un-ignoring it later announces it if it is still on its way
-        moves = data.moves.filterNot { ignored(it) }.mapTo(LinkedHashSet()) { "${it.id}>${it.toId}" }
+        // an ignored fleet is not remembered as announced, so un-ignoring it later announces it if it is still on its way;
+        // nor is one held quiet by a rule that can lift, so it is told when fighting opens or we are branded
+        moves = data.moves.filterNot { ignored(it) }.map { "${it.id}>${it.toId}" }.filterNot { it in held }.toCollection(LinkedHashSet())
 
         for (b in data.battles) {
             val key = itemKey(b)
@@ -447,7 +550,7 @@ class OwnFleetsWatcher {
 
 /**
  * Rival armed fleets heading for our places right now, for the "Needs attention" card. Same filters as the incoming-fleet alert
- * (not ours, not allied, armed, our place, not ignored, Earth and Moon space only when we are marked), with no memory of what was announced.
+ * (not ours, armed, our place, not ignored, then [fleetCall]: no quiet or friendly ones), with no memory of what was announced.
  */
 fun incomingFleetLines(data: FleetMapData, ctx: CombatContext, clock: GameClock?, nowMs: Long): List<AttentionLine> {
     val out = ArrayList<AttentionLine>()
@@ -456,8 +559,11 @@ fun incomingFleetLines(data: FleetMapData, ctx: CombatContext, clock: GameClock?
         if (ctx.ignore.companyIgnored(m.companyId, ctx.companyNames) || ctx.ignore.placeIgnored(m.toId, ctx.placeNames)) continue
         val armed = m.units.filterKeys { it in ctx.warUnits }
         if (armed.isEmpty()) continue
-        if (ctx.ignore.earthMoon && ctx.placeBodies[m.toId] in CombatWatcher.SAFE_BODIES && !ctx.marked) continue
-        val who = ctx.companyNames[m.companyId] ?: "Company #${m.companyId}"
+        val gameNow = clock?.gameDayAt(nowMs) ?: Double.NaN
+        val call = fleetCall(m, ctx, gameNow)
+        if (call == FleetCall.QUIET || call == FleetCall.FRIENDLY) continue
+        val who = (ctx.companyNames[m.companyId] ?: "Company #${m.companyId}") +
+            (if (call == FleetCall.RIVAL) " (Rival)" else "") + (if (call == FleetCall.DARK) " (transponder off)" else "")
         val arrive = if (m.arriveDay.isNaN() || clock == null) "" else {
             val delta = clock.realMsFor(m.arriveDay) - nowMs
             if (delta > 0) " Arrives ${TimeText.relative(delta)}." else ""

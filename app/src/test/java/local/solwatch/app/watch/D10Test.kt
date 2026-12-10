@@ -54,17 +54,17 @@ class D10Test {
     @Test
     fun nothingComingALateDeliveryOrATinyOneIsUrgent() {
         val none = SupplyOutlook().update(company("io/outpost1", 26.0, 60.0), emptyList(), names, clock, now).single()
-        assertEquals("supplies_gap", none.kind)
-        assertEquals(Priority.URGENT, none.priority)
+        assertEquals("supplies_gap_early", none.kind) // 60 h left: Gentle (d37)
+        assertEquals(Priority.NORMAL, none.priority)
         assertTrue(none.text, none.text.contains("Nothing is headed there"))
         val late = SupplyOutlook().update(company("io/outpost1", 26.0, 20.0), listOf(Delivery("io/outpost1", 12530.0, 400.0, "pod")), names, clock, now).single()
-        assertEquals(Priority.URGENT, late.priority)
+        assertEquals(Priority.NORMAL, late.priority) // 20 h left
         assertTrue(late.text, late.text.contains("after the supplies run out"))
         val tiny = SupplyOutlook().update(company("io/outpost1", 26.0, 60.0), listOf(Delivery("io/outpost1", 12510.0, 0.05, "pod")), names, clock, now).single()
-        assertEquals(Priority.URGENT, tiny.priority)
+        assertEquals(Priority.NORMAL, tiny.priority)
         assertTrue(tiny.text, tiny.text.contains("too small"))
         // another place's delivery does not count
-        assertEquals("supplies_gap", SupplyOutlook().update(company("io/outpost1", 26.0, 60.0), listOf(Delivery("io/a", 12510.0, 400.0, "pod")), names, clock, now).single().kind)
+        assertEquals("supplies_gap_early", SupplyOutlook().update(company("io/outpost1", 26.0, 60.0), listOf(Delivery("io/a", 12510.0, 400.0, "pod")), names, clock, now).single().kind)
     }
 
     @Test

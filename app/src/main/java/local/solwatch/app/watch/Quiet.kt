@@ -6,7 +6,7 @@ import java.util.TimeZone
 
 /**
  * A daily window with no sound. While it is on, Loud and Gentle notifications arrive as Silent (text only: still in the
- * notification shade and the history, without sound, vibration or pop-up); Loud is left alone when [loudBreaksThrough] is on.
+ * notification shade and the history, without sound, vibration or pop-up); Loud is left alone when [loudBreaksThrough] is on, and a critical alert too when [criticalBreaksThrough] is on.
  * Silent and None are unchanged. The window is local time, may cross midnight (22:00 to 07:00), starts at [startMin]
  * (included) and ends at [endMin] (not included); the same start and end means no window. Times are minutes after midnight.
  */
@@ -17,6 +17,8 @@ data class QuietHours(
     val loudBreaksThrough: Boolean = false,
     /** The days the window STARTS on (Calendar.SUNDAY = 1 ... SATURDAY = 7): a night that starts on Friday ends on Saturday morning. */
     val days: Set<Int> = ALL_DAYS,
+    /** d37: when on, a critical warning (the 15-minute "this will halt" ones) keeps its level, Loud, during quiet hours. Off by default. */
+    val criticalBreaksThrough: Boolean = false,
 ) {
     fun isQuiet(nowMs: Long, zone: TimeZone = TimeZone.getDefault()): Boolean {
         if (!enabled || startMin == endMin) return false
@@ -33,15 +35,16 @@ data class QuietHours(
     }
 
     /** The level a notification really gets right now. */
-    fun apply(level: NotifyLevel, nowMs: Long, zone: TimeZone = TimeZone.getDefault()): NotifyLevel =
+    fun apply(level: NotifyLevel, nowMs: Long, zone: TimeZone = TimeZone.getDefault(), critical: Boolean = false): NotifyLevel =
         when {
             !isQuiet(nowMs, zone) -> level
             level == NotifyLevel.LOUD && loudBreaksThrough -> level
+            level == NotifyLevel.LOUD && critical && criticalBreaksThrough -> level
             level == NotifyLevel.LOUD || level == NotifyLevel.GENTLE -> NotifyLevel.SILENT
             else -> level
         }
 
-    fun toJson(): String = JSONObject().put("enabled", enabled).put("startMin", startMin).put("endMin", endMin).put("loudBreaksThrough", loudBreaksThrough).put("days", org.json.JSONArray(days.sorted())).toString()
+    fun toJson(): String = JSONObject().put("enabled", enabled).put("startMin", startMin).put("endMin", endMin).put("loudBreaksThrough", loudBreaksThrough).put("days", org.json.JSONArray(days.sorted())).put("criticalBreaksThrough", criticalBreaksThrough).toString()
 
     companion object {
         const val STEP_MIN = 30
@@ -64,6 +67,7 @@ data class QuietHours(
                 Math.floorMod(o.optInt("startMin", 22 * 60), 24 * 60), Math.floorMod(o.optInt("endMin", 7 * 60), 24 * 60),
                 o.optBoolean("loudBreaksThrough", false),
                 o.optJSONArray("days")?.let { a -> (0 until a.length()).map { a.getInt(it) }.filter { it in 1..7 }.toSet() } ?: ALL_DAYS,
+                o.optBoolean("criticalBreaksThrough", false),
             )
         }.getOrDefault(QuietHours())
     }

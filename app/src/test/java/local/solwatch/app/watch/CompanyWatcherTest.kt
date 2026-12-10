@@ -82,7 +82,9 @@ class CompanyWatcherTest {
         assertEquals(Priority.NORMAL, a.priority)
         assertTrue(a.text, a.text.startsWith("Organic supplies at Callisto A run out in about 70 hours (72 h warning)."))
         assertTrue(run(w, body(days = 69.0)).isEmpty())
-        val soon = run(w, body(days = 20.0)).single() // crossed 24 (48 skipped: one alert, the latest)
+        val early = run(w, body(days = 20.0)).single() // crossed 24 (48 skipped): still the normal kind (d37)
+        assertEquals("supplies_low", early.kind)
+        val soon = run(w, body(days = 11.0)).single() // crossed 12
         assertEquals("supplies_low_soon", soon.kind)
         assertEquals(Priority.URGENT, soon.priority)
     }

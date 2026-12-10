@@ -34,6 +34,9 @@ interface Store {
     /** Newest first. */
     fun recentAlerts(limit: Int): List<StoredAlert>
 
+    /** d36: one saved alert by its [Alert.key] (the full-text view opened from a notification, the Timeline, Home or the widget); null when it is gone. */
+    fun alertByKey(key: String): StoredAlert? = recentAlerts(Int.MAX_VALUE).firstOrNull { it.alert.key == key }
+
     /** Keeps only the newest [keep] alerts; returns how many were removed. */
     fun prune(keep: Int): Int
 

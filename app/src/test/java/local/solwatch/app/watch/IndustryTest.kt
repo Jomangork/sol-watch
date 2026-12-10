@@ -67,7 +67,7 @@ class IndustryTest {
     }
 
     @Test
-    fun marks72And48AreNormalAndFrom24DownTheyAreUrgent() {
+    fun marks72And48And24AreNormalAndFrom12DownTheyAreUrgent() {
         val w = StorageWatcher()
         w.read(12_100.0, 100.0)
         fun twice(h: Double): Alert {
@@ -76,7 +76,7 @@ class IndustryTest {
         }
         assertEquals(Priority.NORMAL, twice(71.0).priority)
         assertEquals(Priority.NORMAL, twice(47.0).priority)
-        assertEquals(Priority.URGENT, twice(23.0).priority)
+        assertEquals(Priority.NORMAL, twice(23.0).priority) // d37: 24 h is Gentle, loud from 12 h
         assertEquals(Priority.URGENT, twice(11.0).priority)
         assertEquals(Priority.URGENT, twice(3.5).priority)
         val last = twice(0.8)
@@ -90,7 +90,7 @@ class IndustryTest {
         w.read(12_100.0, 100.0)
         w.read(12_100.1, 3.0)
         val a = w.read(12_100.2, 2.9).single()
-        assertTrue(a.text, a.text.contains("4 h warning"))
+        assertTrue(a.text, a.text.contains("6 h warning"))
     }
 
     @Test
@@ -156,8 +156,8 @@ class IndustryTest {
         assertEquals(NotifyLevel.LOUD, AlertKinds.defaultLevel("storage_filling_soon"))
         val w = StorageWatcher()
         w.read(12_100.0, 100.0)
-        w.read(12_100.1, 20.0)
-        assertEquals("storage_filling_soon", w.read(12_100.2, 19.9).single().kind)
+        w.read(12_100.1, 11.0)
+        assertEquals("storage_filling_soon", w.read(12_100.2, 10.9).single().kind)
     }
 
     @Test

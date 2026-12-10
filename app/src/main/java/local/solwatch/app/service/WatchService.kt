@@ -88,7 +88,12 @@ class WatchService : Service() {
             networkChangedSince = { since -> local.solwatch.app.watch.ConnectionState.changedSince(lastNetworkChangeMs, since) },
         )
         runnerRef = runner
-        val notifier = Notifier(Graph.notifyPolicy, AndroidNotifier(applicationContext) { Graph.toneChoice })
+        val android = AndroidNotifier(applicationContext) { Graph.toneChoice }
+        val notifier = Notifier(Graph.notifyPolicy, android)
+        // d33: Android clears our notifications when the app is updated; show again, silently, what was still in the shade
+        val shade = local.solwatch.app.watch.ShadeMemory(applicationContext)
+        runCatching { shade.restoreAfterUpdate(android::show, System.currentTimeMillis()) }.getOrNull()?.takeIf { it > 0 }
+            ?.let { Graph.events.add(System.currentTimeMillis(), "restored $it notifications after an update") }
         val watch = WatchLoop(runner, notifier, { Graph.network.active(Graph.isMetered(applicationContext)) }, MonotonicTime, { System.currentTimeMillis() }) {
             Graph.status.value = it
             Graph.forecasts.value = runner.forecasts()
@@ -132,6 +137,7 @@ class WatchService : Service() {
             recordPower(awakeFrom, cpuFrom, before, api.statsSnapshot())
             saveReportIfDue()
             pruneHistoryIfDue(store)
+            runCatching { shade.pruneIfDue(System.currentTimeMillis()) }
             LogoRefresh.maybeRun(applicationContext)
             UpdateRefresh.maybeRun(applicationContext)
             DailyStatusRun.maybeRun(applicationContext)

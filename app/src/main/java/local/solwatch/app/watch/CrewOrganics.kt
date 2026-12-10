@@ -18,7 +18,7 @@ object CrewOrganics {
 
     private val FLYING = setOf("preparing", "transit")
 
-    /** Place id to days of crew supplies left, from a `/company` reply. A place listed without a supplies reading counts as 0 days; a null `netDaysLeft` (production keeps up) counts as endless. */
+    /** Place id to days of organic supplies left, from a `/company` reply. A place listed without a supplies reading counts as 0 days; a null `netDaysLeft` (production keeps up) counts as endless. */
     fun daysByPlace(companyBody: String): Map<String, Double>? {
         val arr = runCatching { JSONObject(companyBody).optJSONArray("sustainment") }.getOrNull() ?: return null
         val out = HashMap<String, Double>()
@@ -57,7 +57,7 @@ object CrewOrganics {
             val stateText = if (m.status == "preparing") "waiting to launch" else "already on the way"
             out += Alert(
                 "crew_organics", if (m.status == "transit") Priority.URGENT else Priority.NORMAL, "Crew bound for $where, no organics there or coming",
-                "${m.name} ($stateText) carries ${m.crew} crew to $where. The place has ${if (have <= 0.0) "no crew supplies" else "only about ${have.toInt()} days of crew supplies"} and no supplies mission is headed there.",
+                "${m.name} ($stateText) carries ${m.crew} crew to $where. The place has ${if (have <= 0.0) "no organic supplies" else "only about ${have.toInt()} days of organic supplies"} and no supplies mission is headed there.",
                 day, nowMs, "crew_organics:${m.id}", "craft check", "Craft",
             )
         }

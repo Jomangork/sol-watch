@@ -6,7 +6,7 @@ import kotlin.math.roundToLong
 
 /**
  * Countdown warnings for the big dated changes (major "world" entries such as the landing and lift-off rules):
- * 72, 48, 24, 12, 4 and 1 real hours before. Rules, kept from the old app:
+ * 72, 24, 12, 6 and 1 real hours before (d32: the app's one ladder; was 72, 48, 24, 12, 4, 1). Rules, kept from the old app:
  *  - the first time an entry is seen, marks already behind it count as seen, so nothing fires for something first
  *    seen already close (no flood on install);
  *  - after that, crossing a mark fires ONE alert, even if several marks were crossed while the app was off
@@ -33,7 +33,10 @@ class CountdownWatcher(private val marksHours: List<Int> = DEFAULT_MARKS) {
                 handled[key] = crossed // first sighting: counts as seen, silently
             } else if (crossed > before) {
                 handled[key] = crossed
-                if (hours > 0) out += alert(e, key, marksHours[crossed], hours, nowMs)
+                // d36: if the next smaller mark is under an hour away in real time, skip this one (the smaller one will say it)
+                val nextHours = marksHours.getOrNull(crossed + 1)?.toDouble()
+                val skip = nextHours != null && hours - nextHours < 1.0
+                if (hours > 0 && !skip) out += alert(e, key, marksHours[crossed], hours, nowMs)
             }
         }
         handled.keys.retainAll(present)
@@ -49,11 +52,12 @@ class CountdownWatcher(private val marksHours: List<Int> = DEFAULT_MARKS) {
         }
         .minOrNull()
 
-    fun snapshotJson(): String = JSONObject().also { o -> handled.forEach { (k, v) -> o.put(k, v) } }.toString()
+    /** Saved with the marks it counts in ([MARKS_KEY]), so a later change of marks can carry the progress over. */
+    fun snapshotJson(): String = JSONObject().also { o -> handled.forEach { (k, v) -> o.put(k, v) }; o.put(MARKS_KEY, marksHours.joinToString(",")) }.toString()
 
     private fun alert(e: CalendarEntry, key: String, mark: Int, hours: Double, nowMs: Long): Alert {
         val left = hours.coerceAtLeast(0.0)
-        val text = "${e.title} start${if (e.title.endsWith("s")) "" else "s"} in ${spoken(left, mark)}." + if (e.sub.isNotEmpty()) " ${e.sub}." else ""
+        val text = "Starts in ${spoken(left, mark)}." + if (e.sub.isNotEmpty()) " ${e.sub}." else ""
         return Alert(
             "calendar_countdown", Priority.NORMAL, "Coming up: ${e.title}", text, e.day - left, nowMs,
             "cal:$key:$mark", e.source.ifEmpty { "calendar" }, "Calendar",
@@ -74,13 +78,30 @@ class CountdownWatcher(private val marksHours: List<Int> = DEFAULT_MARKS) {
     private fun keyOf(e: CalendarEntry) = "${e.id}@${"%.3f".format(java.util.Locale.ROOT, e.day)}"
 
     companion object {
-        val DEFAULT_MARKS = listOf(72, 48, 24, 12, 4, 1)
+        val DEFAULT_MARKS = listOf(72, 24, 12, 6, 1)
+        private const val MARKS_KEY = "_marks"
+        /**
+         * The marks of the Industry, power, supply, company and hazard warnings, whose loud/quiet rules hang on them. d37: 72, 48, 24,
+         * 12, 6, 1 real hours (the 4 h step became 6 h); loud only at 12 h and below.
+         */
+        val LEGACY_MARKS = listOf(72, 48, 24, 12, 6, 1)
+        /** What countdown states saved before d32 (no marks recorded) counted in. A fixed list: it must not follow [LEGACY_MARKS]. */
+        private val OLD_MARKS = listOf(72, 48, 24, 12, 4, 1)
 
-        /** A damaged saved state starts fresh (entries are then treated as first seen: silent). */
+        /**
+         * A damaged saved state starts fresh (entries are then treated as first seen: silent). A state saved with other marks is
+         * carried over by hours: a mark counts as handled when the last handled old mark was that close or closer
+         * (old 48 h handled = new 72 h handled, so the 24 h warning still comes).
+         */
         fun restore(json: String, marks: List<Int> = DEFAULT_MARKS): CountdownWatcher = CountdownWatcher(marks).also { w ->
             runCatching {
                 val o = JSONObject(json)
-                for (k in o.keys()) w.handled[k] = o.getInt(k)
+                val saved = o.optString(MARKS_KEY, "").takeIf { it.isNotEmpty() }?.split(",")?.map { it.trim().toInt() } ?: OLD_MARKS
+                for (k in o.keys()) {
+                    if (k == MARKS_KEY) continue
+                    val i = o.getInt(k)
+                    w.handled[k] = if (saved == marks || i < 0) i else marks.indexOfLast { it >= saved[i.coerceAtMost(saved.lastIndex)] }
+                }
             }
         }
     }

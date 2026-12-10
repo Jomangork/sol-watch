@@ -13,6 +13,9 @@ data class HazardDamageRow(
     val hitDay: Double?, val deadlineDay: Double?,
 )
 
+/** d43: one of OUR outposts hit by a hazard and not yet back at work (the sites there are held for "staffing" until `deadlineDay`). */
+data class OutpostHit(val placeId: String, val cause: String, val deadlineDay: Double)
+
 /** A debris field in low Earth orbit: `/defense` `debrisFields[]`. */
 data class DebrisField(val id: String, val cause: String, val startDay: Double?, val endDay: Double?, val strength: Double?, val companyId: Long?)
 
@@ -23,6 +26,15 @@ class DefenseState(
     val damage: List<HazardDamageRow>,
     val debris: List<DebrisField>,
 )
+
+/** d43: our outpost hits that carry a deadline, with the game's plain cause ("a micrometeoroid swarm"). */
+fun DefenseState.outpostHits(me: Long?): List<OutpostHit> {
+    if (me == null) return emptyList()
+    return damage.filter { it.kind == "outpost" && it.companyId == me && it.placeId.isNotEmpty() && it.deadlineDay != null }.map {
+        val cause = causes[it.hazardId]?.takeIf { c -> c.isNotBlank() } ?: ("a " + HazardText.name(it.hazardId, null).lowercase())
+        OutpostHit(it.placeId, cause, it.deadlineDay!!)
+    }
+}
 
 object DefenseParse {
     fun parse(body: String): DefenseState {
@@ -111,6 +123,18 @@ object HazardText {
     }
 
     fun until(ms: Long): String = GlanceText.left(ms)
+
+    /** d36: the bodies a hazard hurts our outposts on (places are "body/name"). Only dust is known to; others are left out on purpose. */
+    fun outpostBodies(hazardId: String): Set<String> = when (hazardId) {
+        "dust" -> setOf("mars")
+        else -> emptySet()
+    }
+
+    /** d36: the incidents under way now (started, not yet ended). */
+    fun active(incidents: List<HazardIncident>, clock: GameClock, nowMs: Long): List<HazardIncident> {
+        val day = clock.gameDayAt(nowMs)
+        return incidents.filter { i -> i.startDay != null && i.startDay <= day && (i.endDay == null || i.endDay > day) }
+    }
 }
 
 /**
@@ -120,13 +144,13 @@ object HazardText {
  *    has already started when the app first looks is only recorded; a dust storm is announced only if we have Mars outposts;
  *  - when the start time passes: a quiet "it is here" note, with how many of our craft are in safe mode for it;
  *  - our craft, station or outpost damaged: one alert per event, with the repair deadline in real time; then reminders at
- *    72, 48, 24, 12, 4 and 1 hours before a deadline (the last four loud);
+ *    72, 48, 24, 12, 6 and 1 hours before a deadline (12 h and below loud, the rest Gentle);
  *  - an ally damaged: one quiet line per event; other companies: nothing;
  *  - a new debris field in low Earth orbit, when we have a presence there.
  * Rock strikes and ruins (asteroids hitting sites) have never been non-empty in any reply, so their shape is unknown: not built yet.
  * The first look records what is there and says nothing, except a forecast that has not landed yet.
  */
-class HazardWatcher(private val marksHours: List<Int> = CountdownWatcher.DEFAULT_MARKS) {
+class HazardWatcher(private val marksHours: List<Int> = CountdownWatcher.LEGACY_MARKS) {
     private var seeded = false
     private val announced = LinkedHashSet<Long>()
     private val arrived = LinkedHashSet<Long>()
@@ -200,7 +224,7 @@ class HazardWatcher(private val marksHours: List<Int> = CountdownWatcher.DEFAULT
             if (before != null && crossed > before.first && hours > 0) {
                 val mark = marksHours[crossed]
                 out += alert(
-                    if (mark <= 24) "hazard_repair_due_soon" else "hazard_repair_due", if (mark <= 24) Priority.URGENT else Priority.NORMAL,
+                    if (mark <= 12) "hazard_repair_due_soon" else "hazard_repair_due", if (mark <= 12) Priority.URGENT else Priority.NORMAL,
                     "Repair deadline for $name",
                     "The repair deadline for $name is in ${HazardText.until((hours * 3_600_000).toLong())} ($mark h warning). Repair it or it is lost.",
                     "repair:${d.id}:$mark",
@@ -233,7 +257,8 @@ class HazardWatcher(private val marksHours: List<Int> = CountdownWatcher.DEFAULT
         if (i.hazardId == "dust") {
             val mars = ctx.ourPlaces.filter { it.startsWith("mars/", ignoreCase = true) }
             if (mars.isEmpty()) return null // a dust storm only matters to Mars surface outposts, and we have none
-            if ("dust_sealing" in ctx.knownTechs) sites += "Your Mars outposts are dust-sealed, so they keep their output."
+            // d36: sealing is per outpost and only the plot owner can do it, so never claim all of ours are sealed
+            if ("dust_sealing" in ctx.knownTechs) sites += "We know dust sealing: outposts we have sealed on our own plots keep their output; unsealed ones (and any on an ally's plot) run at about half: " + mars.joinToString(", ") { ctx.placeNames[it] ?: it } + "."
             else sites += "Your Mars outposts that are not dust-sealed make less: " + mars.joinToString(", ") { ctx.placeNames[it] ?: it } + "."
         }
         val parts = ArrayList<String>()

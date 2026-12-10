@@ -79,9 +79,12 @@ object Graph {
     @Volatile var watchingWanted: Boolean = false
         private set
 
-    /** A tap on a widget block asks the app to open a tab (0 Watch, 1 Calendar, 3 History) and maybe a Calendar topic. */
-    val deepLink = mutableStateOf<Pair<Int, String?>?>(null)
-    val calendarTopic = mutableStateOf<String?>(null)
+    /** A tap on a widget block or a Home card asks the app to open a place (see `watch/TabRoute.kt`), maybe with a topic. */
+    val deepLink = mutableStateOf<local.solwatch.app.watch.Route?>(null)
+    /** d36: the keys of the alert(s) whose full text is open (set by a notification, a Timeline or Home row or the widget; MainActivity shows the dialog and sets it back to null). */
+    val alertView = mutableStateOf<List<String>?>(null)
+    /** Set by a route that opens the Timeline: its view and chip, with the search cleared. The Timeline screen takes it and sets it back to null. */
+    val timelineOpen = mutableStateOf<local.solwatch.app.watch.TimelineOpen?>(null)
 
     /** The widget's Mute button: until this time (Unix ms) Loud and Gentle alerts come as Silent. 0 = not muted. */
     @Volatile var muteUntilMs: Long = 0L

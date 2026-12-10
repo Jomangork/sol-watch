@@ -8,13 +8,13 @@ import org.json.JSONObject
  *  - a facility's level went up (`facilities` map, e.g. {"hq": 13, "lab": 10});
  *  - a queued action the game says is blocked (`queues[]` with a `reason`; the research queue and the plain
  *    "Level N is being built" reasons are left out, as in the old app);
- *  - crew supplies running out at a place with crew (`sustainment[].supplies.netDaysLeft`), warned at 72, 48, 24, 12,
- *    4 and 1 real hours; the last four are the "soon" kind.
+ *  - organic supplies running out at a place with crew (`sustainment[].supplies.netDaysLeft`), warned at 72, 48, 24, 12,
+ *    6 and 1 real hours (d37); the last four (12 h and below) are the "soon" kind.
  * Rules: the first look only records (nothing is announced); nothing fires twice; the saved state survives a restart;
  * a refill above the first mark starts the warnings again. A damaged body or a missing clock gives no alerts.
  * Not in this version (the old app had it): the "a slot frees when pod X lands" line on a blocked launch.
  */
-class CompanyWatcher(private val marksHours: List<Int> = CountdownWatcher.DEFAULT_MARKS) {
+class CompanyWatcher(private val marksHours: List<Int> = CountdownWatcher.LEGACY_MARKS) {
     private var seeded = false
     private val levels = LinkedHashMap<String, Int>()
     /** queue id -> the reason last announced or seen. */
@@ -70,7 +70,7 @@ class CompanyWatcher(private val marksHours: List<Int> = CountdownWatcher.DEFAUL
         }
         blocked.clear(); stuck.forEach { (id, rq) -> blocked[id] = rq.first }
 
-        // crew supplies
+        // organic supplies
         val present = HashSet<String>()
         o.optJSONArray("sustainment")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -92,8 +92,8 @@ class CompanyWatcher(private val marksHours: List<Int> = CountdownWatcher.DEFAUL
                         val mark = marksHours[crossed]
                         val where = placeNames[place] ?: tidy(place)
                         out += Alert(
-                            if (mark <= 24) "supplies_low_soon" else "supplies_low",
-                            if (mark <= 24) Priority.URGENT else Priority.NORMAL,
+                            if (mark <= 12) "supplies_low_soon" else "supplies_low",
+                            if (mark <= 12) Priority.URGENT else Priority.NORMAL,
                             "Organic supplies low at $where",
                             "Organic supplies at $where run out in ${spoken(hours, mark)} ($mark h warning). ${crew.toInt()} crew there.",
                             gameDay, nowMs, "sup:$place:$mark", "/company", "Company",

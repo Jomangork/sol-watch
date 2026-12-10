@@ -79,7 +79,8 @@ class PowerWatcherTest {
         assertEquals(Priority.NORMAL, a.priority)
         assertTrue(a.text, a.text.contains("runs out in about 70 hours at full burn (72 h warning)"))
         assertTrue(run(w2, state(fuelT = 6.9)).isEmpty())
-        val soon = run(w2, state(fuelT = 2.0)).single() // 20 h: crossed 24
+        assertEquals("power_fuel", run(w2, state(fuelT = 2.0)).single().kind) // 20 h: crossed 24, still Gentle (d37)
+        val soon = run(w2, state(fuelT = 1.0)).single() // 10 h: crossed 12
         assertEquals("power_fuel_soon", soon.kind)
         assertEquals(Priority.URGENT, soon.priority)
         run(w2, state(fuelT = 1000.0)) // refuelled
@@ -93,7 +94,7 @@ class PowerWatcherTest {
         // 2 levels burn 0.1 t an hour; 7 t = 70 h
         val a = run(w, state(fusion = true, fusionFuel = 7.0)).single()
         assertEquals("power_fuel", a.kind)
-        assertTrue(a.title, a.title.startsWith("Fusion"))
+        assertTrue(a.title, a.title.startsWith("Helium-3 low for the fusion"))
     }
 
     @Test
@@ -109,7 +110,7 @@ class PowerWatcherTest {
         // he3 is used by a refinery (rate -1): no fusion alert even when low; uranium drain is 0.01 + 0.04 = 0.05 an hour: 3.5 t = 70 h
         val a = run(w, st(0.5, -1.0, 3.5, -0.04)).single()
         assertEquals("power_fuel", a.kind)
-        assertTrue(a.title, a.title.startsWith("Fission"))
+        assertTrue(a.title, a.title.startsWith("Enriched uranium low for the fission"))
         assertTrue(a.text, a.text.contains("about 70 hours"))
     }
 

@@ -104,12 +104,23 @@ object Calendar {
         own: List<OwnDate> = emptyList(),
         breakIns: BreakIns? = null,
         nextBreakInTry: Double? = null,
+        /** d37: add the daily "new contracts and standing reset" entry (the next game-day boundary that is a multiple of 24). */
+        standingReset: Boolean = false,
     ): List<CalendarEntry> {
         val out = ArrayList<CalendarEntry>()
         fun add(id: String, day: Double?, kind: String, title: String, sub: String = "", major: Boolean = false, about: String = "", source: String = "") {
             if (day == null || day.isNaN() || day.isInfinite()) return
             val at = clock.realMsFor(day)
             out += CalendarEntry(id, day, at, kind, title, sub, major, about, source)
+        }
+
+        if (standingReset) {
+            add(
+                "standing_reset", StandingPace.nextResetDay(clock, nowMs), "world", "New contracts and standing reset",
+                "Every faction's daily standing allowance starts over", false,
+                about = "Once a game day that is a multiple of 24 (every real day, at the same time), the contract board gets a new batch and each faction's daily standing allowance resets.",
+                source = "Game rule (standingPaceToday)",
+            )
         }
 
         add(

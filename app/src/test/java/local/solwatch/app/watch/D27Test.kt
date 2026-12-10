@@ -35,7 +35,7 @@ class D27Test {
         val w = StockWatcher()
         val inbound = Inbound.parse(vehicle("moon/tycho", 12_103.0))
         w.update(listOf(fuel(30.0)), use, goods, places, clock, at(12_100.0), inbound)
-        val a = w.update(listOf(fuel(7.0)), use, goods, places, clock, at(12_100.1), inbound).single()
+        val a = w.update(listOf(fuel(12.0)), use, goods, places, clock, at(12_100.1), inbound).single()
         assertEquals("stock_running_out_soon", a.kind)
         assertTrue(a.text, a.text.contains("after it runs out"))
     }
@@ -47,7 +47,7 @@ class D27Test {
         assertTrue(inbound.timed.none { it.placeId == "moon/tycho" }) // not heading to Tycho yet
         assertTrue("moon/tycho|fusion_fuel" in inbound.standing)
         w.update(listOf(fuel(30.0)), use, goods, places, clock, at(12_100.0), inbound)
-        val a = w.update(listOf(fuel(7.0)), use, goods, places, clock, at(12_100.1), inbound).single()
+        val a = w.update(listOf(fuel(12.0)), use, goods, places, clock, at(12_100.1), inbound).single()
         assertEquals("stock_delivery_expected", a.kind)
         assertEquals(Priority.LOW, a.priority)
         assertTrue(w.forecasts.single().detail.contains("a route brings more"))
@@ -69,7 +69,7 @@ class D27Test {
     fun noDeliveriesAtAllBehavesAsBefore() {
         val w = StockWatcher()
         w.update(listOf(fuel(30.0)), use, goods, places, clock, at(12_100.0))
-        assertEquals("stock_running_out_soon", w.update(listOf(fuel(7.0)), use, goods, places, clock, at(12_100.1)).single().kind)
+        assertEquals("stock_running_out_soon", w.update(listOf(fuel(12.0)), use, goods, places, clock, at(12_100.1)).single().kind)
         assertTrue(AlertKinds.all.any { it.id == "stock_delivery_expected" })
     }
 

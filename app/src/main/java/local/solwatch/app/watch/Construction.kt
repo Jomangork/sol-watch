@@ -12,20 +12,16 @@ import org.json.JSONObject
  *    one that leaves clearly earlier was cancelled or replaced and is not announced (as in the old app);
  *  - several finishing in the same read are ONE alert, one line each;
  *  - nothing fires twice (the key holds the job and its ready day), and the saved state survives a restart;
- *  - like the yard watcher, [nextDueMs] tells the scheduler when to read again, just after the next ready time (a few
- *    times a minute apart if the job is late), so the ordinary read can stay slow.
+ *  - d36: no extra read at a job's ready time. Finishes are collected by the ordinary Company read (the user's poll
+ *    settings), so jobs ready seconds apart go out as one grouped alert.
  * Not seen live yet (UNVERIFIED): what the list does when a job finishes (assumed: the entry disappears, as refits did not
  * contradict yet).
  */
 class ConstructionWatcher(
     private val slackDays: Double = 0.1,
-    private val slackMs: Long = 5_000,
-    private val retryMs: Long = 60_000,
-    private val maxRetries: Int = 5,
 ) {
     private var seeded = false
     private val known = LinkedHashMap<String, WorkBill>()
-    private val lateChecks = HashMap<String, Int>()
 
     fun update(bills: List<WorkBill>, clock: GameClock?, nowMs: Long): List<Alert> {
         if (clock == null) return emptyList()
@@ -35,11 +31,6 @@ class ConstructionWatcher(
         if (seeded) {
             for ((key, bill) in known) if (key !in current && bill.readyDay - gameNow <= slackDays) done += key to bill
         }
-        for ((key, bill) in current) {
-            val late = clock.realMsFor(bill.readyDay) + slackMs <= nowMs
-            if (late) lateChecks[key] = (lateChecks[key] ?: 0) + 1 else lateChecks.remove(key)
-        }
-        lateChecks.keys.retainAll(current.keys)
         known.clear()
         known.putAll(current)
         seeded = true
@@ -51,22 +42,10 @@ class ConstructionWatcher(
             Alert(
                 "construction_finished", Priority.NORMAL,
                 if (done.size == 1) "Construction finished" else "${done.size} constructions finished",
-                if (done.size == 1) "Finished: ${lines[0]}." else lines.joinToString("\n") { "• $it" },
+                if (done.size == 1) "${lines[0]}." else lines.joinToString("\n") { "• $it" },
                 gameNow, nowMs, key, "/company", "Company",
             ),
         )
-    }
-
-    /** The next moment to read again (Unix ms): just after the earliest ready time. Null when nothing is being built. */
-    fun nextDueMs(nowMs: Long, clock: GameClock?): Long? {
-        if (clock == null) return null
-        var best: Long? = null
-        for ((key, bill) in known) {
-            val due = clock.realMsFor(bill.readyDay) + slackMs
-            val at = if (due > nowMs) due else if ((lateChecks[key] ?: 0) <= maxRetries) nowMs + retryMs else continue
-            if (best == null || at < best) best = at
-        }
-        return best
     }
 
     private fun keyOf(b: WorkBill) = "${b.kind}|${b.ref}|${b.what}"

@@ -38,6 +38,7 @@ private enum class Page(val title: String, val parent: Page?) {
     MYALERTS("My alerts", NOTIFY),
     CHECKS("Checks", HOME),
     WIDGET("Widget", HOME),
+    HOMELAYOUT("Home layout", HOME),
     DATA("Data", HOME),
 }
 
@@ -99,6 +100,9 @@ fun SettingsScreen(padding: PaddingValues, startPage: String? = null, onStartPag
         Page.WIDGET -> SettingsPage(padding, current.title, up) {
             item { WidgetCard() }
         }
+        Page.HOMELAYOUT -> SettingsPage(padding, current.title, up) {
+            item { HomeLayoutCard() }
+        }
         Page.DATA -> SettingsPage(padding, current.title, up) {
             item { UpdatesCard() }
             item { HistoryDaysCard() }
@@ -157,6 +161,7 @@ private fun SettingsHome(padding: PaddingValues, open: (Page) -> Unit) {
         ),
         Triple(Page.CHECKS, "Checks", "Wi-Fi: ${(network.wifi.preset?.name?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "Custom")}"),
         Triple(Page.WIDGET, "Widget", "Preview, blocks to show, logo ${if (widget.showLogo) "on" else "off"}"),
+        Triple(Page.HOMELAYOUT, "Home layout", "Order and hide the cards on the Home tab"),
         Triple(Page.DATA, "Data", "History kept $days days"),
     )
     TopList(padding) {

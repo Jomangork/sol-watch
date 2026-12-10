@@ -18,6 +18,11 @@ object NavIcons {
         icon("watch", "M12,4.5C7,4.5 2.73,7.61 1,12c1.73,4.39 6,7.5 11,7.5s9.27,-3.11 11,-7.5c-1.73,-4.39 -6,-7.5 -11,-7.5zM12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5 -2.24,5 -5,5zM12,9c-1.66,0 -3,1.34 -3,3s1.34,3 3,3 3,-1.34 3,-3 -1.34,-3 -3,-3z")
     }
 
+    /** Four tiles: the dashboard. */
+    val Dashboard: ImageVector by lazy {
+        icon("dashboard", "M3,3h8v10H3V3zM13,3h8v6h-8V3zM3,15h8v6H3v-6zM13,11h8v10h-8V11z")
+    }
+
     /** A calendar page. */
     val Calendar: ImageVector by lazy {
         icon("calendar", "M19,4h-1V2h-2v2H8V2H6v2H5C3.89,4 3,4.9 3,6v14c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2V6c0,-1.1 -0.9,-2 -2,-2zM19,20H5V10h14V20zM19,8H5V6h14V8z")

@@ -87,7 +87,7 @@ internal fun LazyListScope.monthSection(
         )
     }
     if (dayEntries.isEmpty()) item(key = "month_day_empty") { Text("Nothing on this day.") }
-    items(dayEntries, key = { "day_" + CalendarBook.keyOf(it) }) { Entry(it, now, it.atMs < now, { onOpen(it) }) {} }
+    items(dayEntries, key = { "day_" + CalendarBook.keyOf(it) }) { Entry(it, now, it.atMs < now) { onOpen(it) } }
 }
 
 @androidx.compose.runtime.Composable

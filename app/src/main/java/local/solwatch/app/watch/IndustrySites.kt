@@ -82,6 +82,13 @@ class SiteWatcher(
     private val stalls = LinkedHashMap<Long, Pair<String, Int>>() // siteId -> (reason, reads in a row)
     private val announced = LinkedHashMap<String, Long>() // "siteId|state" -> when
     private val slow = LinkedHashMap<Long, Posted>()
+    /** d34: sites stopped for want of any crew that were already told once; told again only after they ran or got crew. */
+    private val noCrew = LinkedHashSet<Long>()
+    /** d36: sites already announced as stopped; told again only after they stopped being stopped (a changed game label is not a new stop). */
+    private val told = LinkedHashSet<Long>()
+    /** d36: places already announced for a power shortage -> since when no site there was power-held (null while the shortage goes on). */
+    private val powerTold = LinkedHashMap<String, Long?>()
+    private var migrateNoCrew = false
     private var seeded = false
 
     fun update(
@@ -93,6 +100,8 @@ class SiteWatcher(
         placeNames: Map<String, String>,
         clock: GameClock?,
         nowMs: Long,
+        incidents: List<HazardIncident> = emptyList(),
+        hits: List<OutpostHit> = emptyList(),
     ): List<Alert> {
         if (clock == null) return emptyList()
         val first = !seeded
@@ -101,6 +110,12 @@ class SiteWatcher(
         val slowNow = HashSet<Long>()
         val groups = LinkedHashMap<Pair<String, String>, LinkedHashMap<String, MutableList<String>>>()
         val groupIds = HashMap<Pair<String, String>, MutableList<Long>>()
+        val noCrewNow = HashSet<Long>()
+        val selfStuck = HashSet<Pair<String, String>>() // groups with a site stopped for want of mechanical supplies
+        val stoppedNow = HashSet<Long>()
+        val powerNow = HashSet<String>()
+        val powerCands = LinkedHashMap<String, MutableList<Triple<SiteLine, String, Pair<Double?, Int>>>>() // place -> (site, state, (pct, reads))
+        val active = HazardText.active(incidents, clock, nowMs)
 
         fun name(g: String) = goodNames[g] ?: g.replace('_', ' ').replaceFirstChar { it.uppercase() }
         fun atKeepLimit(s: SiteLine): Boolean {
@@ -108,20 +123,39 @@ class SiteWatcher(
             return (stockQty["${s.placeId}|${s.goodId}"] ?: 0.0) >= limit - keepSlack
         }
 
+        fun add(s: SiteLine, state: String, pct: Double?) {
+            val why = whyText(s, state, crew, stockQty, ::name, hitNote(s.placeId, hits, placeNames, clock, nowMs) ?: hazardNote(s.placeId, active, clock))
+            val share = if (pct != null) ", ${"%.0f".format(java.util.Locale.ROOT, pct)}%" else ""
+            val what = "${s.kind} (${name(s.goodId)}$share)"
+            val gk = s.placeId to state
+            groups.getOrPut(gk) { LinkedHashMap() }.getOrPut(why) { ArrayList() }.add(what)
+            groupIds.getOrPut(gk) { ArrayList() }.add(s.siteId)
+            if (s.heldBy == "upkeep" && s.limitingGood == "supplies" && state == "stopped") selfStuck += gk
+        }
+
         for (s in sites) {
             val held = s.heldBy
             if (held.isEmpty() || held in IGNORED) continue
             if (held == "staffing" && atKeepLimit(s)) continue // the game says staffing, the real cause is our keep limit
-            val state = if (s.output > 0) "slowed" else "stopped"
-            val reason = "$held/$state"
+            val rawPct = if (s.nominal > 0) 100 * s.output / s.nominal else null
+            // d36: under 1% of nominal is stopped (it would print as "0%")
+            val state = if (s.output > 0 && (rawPct == null || rawPct >= 1.0)) "slowed" else "stopped"
+            if (state == "stopped") stoppedNow += s.siteId
+            val power = held == "power"
+            val reason = if (power) "power" else "$held/$state" // d36: a power-held site flips between stopped and slowed
             val (oldReason, seenBefore) = stalls[s.siteId] ?: (null to 0)
             val seen = if (oldReason == reason) seenBefore + 1 else 1
             newStalls[s.siteId] = reason to seen
             val announceKey = "${s.siteId}|$state"
             var pct: Double? = null
             if (state == "slowed") {
-                pct = if (s.nominal > 0) 100 * s.output / s.nominal else null
+                pct = rawPct
                 if (pct != null && pct >= slowBelowPercent) continue // hardly slowed
+                if (power) {
+                    powerNow += s.placeId
+                    powerCands.getOrPut(s.placeId) { ArrayList() }.add(Triple(s, state, pct to seen))
+                    continue
+                }
                 slowNow += s.siteId
                 val posted = slow[s.siteId]
                 if (first) {
@@ -132,21 +166,50 @@ class SiteWatcher(
                 if (seen < 2 || (posted != null && !worse)) continue
                 slow[s.siteId] = Posted(pct, null)
             }
-            if (first) {
-                announced[announceKey] = nowMs
+            if (power) { // d36: once per place per shortage, decided after the loop
+                powerNow += s.placeId
+                powerCands.getOrPut(s.placeId) { ArrayList() }.add(Triple(s, state, null to seen))
                 continue
             }
-            val recently = nowMs - (announced[announceKey] ?: Long.MIN_VALUE / 2) < repeatMs
-            if (state == "slowed" || (seen == 2 && !recently)) {
+            // d34: no crew at all is the whole reason (the game runs a refinery with no crew at 0%): said once, not every 6 hours
+            val crewless = held == "staffing" && state == "stopped" && (crew?.get(s.placeId)?.first ?: 1.0) <= 0.0
+            if (crewless) {
+                noCrewNow += s.siteId
+                // d35: state saved before d34 has no list of told no-crew stops: one already stalled counts as told
+                if (migrateNoCrew && s.siteId in stalls) noCrew += s.siteId
+                if (first || s.siteId in noCrew) { if (first) { announced[announceKey] = nowMs; told += s.siteId }; continue }
+            }
+            if (first) {
                 announced[announceKey] = nowMs
-                val why = whyText(s, state, crew, stockQty, ::name)
-                val share = if (pct != null) ", ${"%.0f".format(java.util.Locale.ROOT, pct)}%" else ""
-                val what = "${s.kind} (${name(s.goodId)}$share)"
-                val gk = s.placeId to state
-                groups.getOrPut(gk) { LinkedHashMap() }.getOrPut(why) { ArrayList() }.add(what)
-                groupIds.getOrPut(gk) { ArrayList() }.add(s.siteId)
+                if (state == "stopped") told += s.siteId
+                continue
+            }
+            // d36: a stopped site is told once; a changed game label (input -> staffing) is not a new stop
+            // d36 review: keep the 6 h guard too, so a site that flips between running and stopped (e.g. waiting on train
+            // deliveries) is not re-announced at every flip
+            val recently = nowMs - (announced[announceKey] ?: Long.MIN_VALUE / 2) < repeatMs
+            if (state == "slowed" || (seen >= 2 && s.siteId !in told && !recently) || (crewless && seen >= 2)) {
+                announced[announceKey] = nowMs
+                if (state == "stopped") told += s.siteId
+                add(s, state, pct)
             }
         }
+
+        // d36: power-held sites, once per place per shortage; told again only after the place had none for [recoveryMs]
+        val pit = powerTold.entries.iterator()
+        while (pit.hasNext()) {
+            val e = pit.next()
+            if (e.key in powerNow) e.setValue(null)
+            else if (e.value == null) e.setValue(nowMs)
+            else if (nowMs - e.value!! >= recoveryMs) pit.remove()
+        }
+        for ((place, cands) in powerCands) {
+            if (first) { powerTold[place] = null; continue }
+            if (place in powerTold || cands.none { it.third.second >= 2 }) continue
+            powerTold[place] = null
+            for ((s, state, ps) in cands) add(s, state, ps.first)
+        }
+        told.retainAll(stoppedNow)
 
         // a slowed site that has run above the bar (or stopped being held) long enough may be announced again
         val iter = slow.entries.iterator()
@@ -159,6 +222,9 @@ class SiteWatcher(
         announced.entries.removeAll { nowMs - it.value > repeatMs * 2 }
         stalls.clear()
         stalls.putAll(newStalls)
+        migrateNoCrew = false
+        noCrew.retainAll(noCrewNow)
+        noCrew += noCrewNow.filter { id -> first || groupIds.values.any { id in it } }
         seeded = true
 
         val out = ArrayList<Alert>()
@@ -167,7 +233,11 @@ class SiteWatcher(
             val where = placeText(place, placeNames)
             val total = reasons.values.sumOf { it.size }
             val title = if (total == 1) "${reasons.values.first().first().replaceFirstChar { c -> c.uppercase() }} $state at $where" else "$total sites $state at $where"
-            val text = reasons.entries.joinToString("\n") { (why, list) -> "• ${why.replaceFirstChar { c -> c.uppercase() }}: ${list.joinToString(", ")}" }
+            // d36: a single site's title already says what it is, so the body is just the reason
+            val text = (if (total == 1) reasons.keys.first().replaceFirstChar { c -> c.uppercase() } + "."
+            else reasons.entries.joinToString("\n") { (why, list) -> "• ${why.replaceFirstChar { c -> c.uppercase() }}: ${list.joinToString(", ")}" }) +
+                // d35: mechanical supplies run the plant that makes them, so a place out of them stays stuck
+                if (gk in selfStuck) "\nMechanical supplies are needed to make mechanical supplies too, so $where can't restart by itself: send some in (outpost card › Send upkeep here) or move some from another of our places." else ""
             val ids = groupIds.getValue(gk).sorted().joinToString(",")
             out += Alert(
                 if (state == "stopped") "site_stopped" else "site_slowed", if (state == "stopped") Priority.NORMAL else Priority.LOW,
@@ -177,7 +247,7 @@ class SiteWatcher(
         return out
     }
 
-    private fun whyText(s: SiteLine, state: String, crew: Map<String, Pair<Double, Double>>?, stockQty: Map<String, Double>, name: (String) -> String): String = when (s.heldBy) {
+    private fun whyText(s: SiteLine, state: String, crew: Map<String, Pair<Double, Double>>?, stockQty: Map<String, Double>, name: (String) -> String, hazard: String? = null): String = when (s.heldBy) {
         "input" -> {
             val limiting = if (s.limitingGood.isEmpty()) "an input" else name(s.limitingGood)
             val have = if (s.limitingGood.isEmpty()) null else stockQty["${s.placeId}|${s.limitingGood}"]
@@ -188,13 +258,38 @@ class SiteWatcher(
             val c = crew?.get(s.placeId)
             when {
                 c == null -> "the game says staffing (crew not checked)"
+                c.first <= 0.0 && c.second > 0.0 -> "no crew here (0 of ${num(c.second)})"
                 c.first < c.second && state == "stopped" ->
-                    "crew is short (${num(c.first)} of ${num(c.second)}), but a crew shortage only slows production, so something else is missing too"
+                    "crew is short (${num(c.first)} of ${num(c.second)}), and something else is missing too (a short crew only slows a site)"
                 c.first < c.second -> "not enough crew (${num(c.first)} of ${num(c.second)})"
+                hazard != null -> hazard
                 else -> "the game says staffing, but crew is full (${num(c.first)} of ${num(c.second)}): possibly a hazard hit or a walkout"
             }
         }
-        else -> s.heldBy
+        "power" -> "not enough power"
+        else -> s.heldBy.replace(Regex("([a-z])([A-Z])"), "$1 $2").lowercase()
+    }
+
+    /** d43: a hit on OUR outpost here that is still waiting (from `/defense` hazardDamage, kind outpost): names the cause and the time left. Null if none. */
+    private fun hitNote(placeId: String, hits: List<OutpostHit>, placeNames: Map<String, String>, clock: GameClock, nowMs: Long): String? {
+        val h = hits.filter { it.placeId == placeId && clock.realMsFor(it.deadlineDay) > nowMs }.minByOrNull { it.deadlineDay } ?: return null
+        val left = GlanceText.left(clock.realMsFor(h.deadlineDay) - nowMs)
+        return "${placeText(placeId, placeNames)}: hit by ${h.cause}, its sites make nothing for about $left more"
+    }
+
+    /** d36: the active hazard that explains a crew-full "staffing" hold at this place (only dust on Mars so far), or null. */
+    private fun hazardNote(placeId: String, active: List<HazardIncident>, clock: GameClock): String? {
+        val body = placeId.substringBefore('/').lowercase()
+        val i = active.firstOrNull { body in HazardText.outpostBodies(it.hazardId) } ?: return null
+        val end = i.endDay?.let { clock.realMsFor(it) }
+        val until = end?.let { " until about " + endText(it) } ?: ""
+        return if (i.hazardId == "dust") "Dust storm on ${body.replaceFirstChar { it.uppercase() }}: this outpost isn't dust-sealed, so it runs at about half output$until"
+        else "${HazardText.name(i.hazardId, null)} is active here$until"
+    }
+
+    /** The end as local clock time (the phone's zone). */
+    fun endText(ms: Long): String {
+        return java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date(ms))
     }
 
     private fun qty(v: Double) = if (v >= 100) "%,.0f".format(java.util.Locale.ROOT, v) else "%,.1f".format(java.util.Locale.ROOT, v)
@@ -204,6 +299,9 @@ class SiteWatcher(
         .put("stalls", JSONObject().also { o -> stalls.forEach { (k, v) -> o.put(k.toString(), JSONObject().put("r", v.first).put("n", v.second)) } })
         .put("announced", JSONObject().also { o -> announced.forEach { (k, v) -> o.put(k, v) } })
         .put("slow", JSONObject().also { o -> slow.forEach { (k, v) -> o.put(k.toString(), JSONObject().put("p", v.pct ?: JSONObject.NULL).put("o", v.okSince ?: JSONObject.NULL)) } })
+        .put("noCrew", org.json.JSONArray(noCrew.toList()))
+        .put("told", org.json.JSONArray(told.toList()))
+        .put("powerTold", JSONObject().also { o -> powerTold.forEach { (k, v) -> o.put(k, v ?: JSONObject.NULL) } })
         .toString()
 
     companion object {
@@ -219,8 +317,13 @@ class SiteWatcher(
                 for (k in an.keys()) w.announced[k] = an.getLong(k)
                 val sl = o.getJSONObject("slow")
                 for (k in sl.keys()) sl.getJSONObject(k).let { w.slow[k.toLong()] = Posted(if (it.isNull("p")) null else it.getDouble("p"), if (it.isNull("o")) null else it.getLong("o")) }
+                o.optJSONArray("noCrew")?.let { a -> for (i in 0 until a.length()) w.noCrew += a.getLong(i) } ?: run { w.migrateNoCrew = true }
+                // d36: state saved before has no told list: a site already stalled as stopped counts as told
+                o.optJSONArray("told")?.let { a -> for (i in 0 until a.length()) w.told += a.getLong(i) }
+                    ?: w.stalls.forEach { (id, r) -> if (r.first.endsWith("/stopped")) w.told += id }
+                o.optJSONObject("powerTold")?.let { p -> for (k in p.keys()) w.powerTold[k] = if (p.isNull(k)) null else p.getLong(k) }
                 w.seeded = o.optBoolean("seeded")
-            }.onFailure { w.stalls.clear(); w.announced.clear(); w.slow.clear(); w.seeded = false }
+            }.onFailure { w.stalls.clear(); w.announced.clear(); w.slow.clear(); w.noCrew.clear(); w.told.clear(); w.powerTold.clear(); w.seeded = false }
         }
     }
 }

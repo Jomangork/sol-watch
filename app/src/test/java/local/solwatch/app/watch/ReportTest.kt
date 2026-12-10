@@ -106,7 +106,7 @@ class ReportTest {
         val cal = (1..9).map { CalendarEntry("e$it", 1.0, now + it * hour, "world", "Event $it", "", false, "", "") } +
             CalendarEntry("old", 1.0, now - hour, "ours", "Old one", "", false, "", "")
         val c = ReportBuilder.build(input(calendar = cal))
-        assertTrue(c.contains("10 entries: 1 waiting to be dismissed, 9 coming up."))
+        assertTrue(c.contains("10 entries: 1 passed in the last 24 hours (they clear themselves), 9 coming up."))
         assertEquals(5, c.lines().count { it.contains("  Event ") })
     }
 

@@ -165,10 +165,6 @@ internal fun IgnoreCard() {
                     "Battles that involve you or your allies are never ignored.",
                 style = MaterialTheme.typography.bodySmall,
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(checked = ignore.earthMoon, onCheckedChange = { Graph.setIgnore(context, ignore.copy(earthMoon = it)) })
-                Text("  Ignore Earth and Moon space (unless your alliance is marked hostile)")
-            }
             IgnoreList("Companies whose fleets never alert", ignore.companies, "Company # or name") { Graph.setIgnore(context, ignore.copy(companies = it)) }
             IgnoreList("Places that never alert", ignore.places, "Place id or name") { Graph.setIgnore(context, ignore.copy(places = it)) }
             IgnoreList("Companies muted in chat", ignore.chatCompanies, "Company # or name") { Graph.setIgnore(context, ignore.copy(chatCompanies = it)) }
@@ -273,6 +269,14 @@ internal fun QuietCard() {
                 Switch(checked = q.loudBreaksThrough, enabled = q.enabled, onCheckedChange = { Graph.setQuiet(context, q.copy(loudBreaksThrough = it)) })
                 Text("  Loud alerts still make sound")
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = q.criticalBreaksThrough, enabled = q.enabled, onCheckedChange = { Graph.setQuiet(context, q.copy(criticalBreaksThrough = it)) })
+                Text("  Let critical warnings through during quiet hours")
+            }
+            Text(
+                "Critical warnings are the 15-minute ones: power fuel, mechanical supplies, Helium-3 or organic supplies about to run out. Off by default.",
+                style = MaterialTheme.typography.bodySmall,
+            )
             Text(
                 if (!q.enabled) "Off. Loud alerts always make sound."
                 else "In the window, Loud and Gentle alerts arrive as Silent: still in your notifications, with no sound or vibration. Silent and None are unchanged. " +

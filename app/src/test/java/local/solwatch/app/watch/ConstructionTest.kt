@@ -32,7 +32,7 @@ class ConstructionTest {
         assertEquals("construction_finished", a.kind)
         assertEquals(Priority.NORMAL, a.priority)
         assertEquals("Construction finished", a.title)
-        assertEquals("Finished: A shipyard at Tros.", a.text)
+        assertEquals("A shipyard at Tros.", a.text)
         assertEquals("Company", a.topic)
         assertTrue("not again", w.update(listOf(bill("5", where = "at Great Red Spot")), clock, at(12_010.02)).isEmpty())
     }
@@ -59,7 +59,6 @@ class ConstructionTest {
         val w = ConstructionWatcher()
         w.update(listOf(bill("219", "the refit of 1 repair ship to HT Repair", "at LEO station", kind = "refit"), bill("228", "1 corvette", "at LEO station", kind = "units")), clock, at(12_001.0))
         assertTrue(w.update(emptyList(), clock, at(12_010.5)).isEmpty())
-        assertNull(w.nextDueMs(at(12_001.0), clock))
     }
 
     @Test
@@ -82,21 +81,6 @@ class ConstructionTest {
         val second = w.update(emptyList(), clock, at(12_020.01)).single()
         assertTrue(second.text, second.text.contains("Level 9 of the habitat"))
         assertTrue(first.key != second.key)
-    }
-
-    @Test
-    fun theTimerReadsJustAfterTheReadyTimeAndRetriesALateJobAFewTimes() {
-        val w = ConstructionWatcher()
-        assertNull(w.nextDueMs(at(12_001.0), clock))
-        w.update(listOf(bill("4", ready = 12_010.0), bill("5", ready = 12_012.0)), clock, at(12_001.0))
-        assertEquals("5 s after the earliest ready time", at(12_010.0) + 5_000, w.nextDueMs(at(12_001.0), clock))
-        // late: still listed after its time -> a read a minute later, up to 5 times, then it stops asking (the next job is next)
-        var now = at(12_010.1)
-        repeat(6) {
-            w.update(listOf(bill("4", ready = 12_010.0), bill("5", ready = 12_012.0)), clock, now)
-            now += 60_000
-        }
-        assertEquals("gave up on the late one, the other is next", at(12_012.0) + 5_000, w.nextDueMs(now, clock))
     }
 
     @Test
@@ -127,20 +111,20 @@ class ConstructionTest {
         """{"kind":"shipyard","ref":"$ref","what":"a shipyard","where":"at $where","placeId":"x","readyDay":$ready,"upgrade":false,"refund":120,"goodsPaid":0,"queued":0}"""
 
     @Test
-    fun throughTheRunnerTheTimerReadsAtTheReadyTimeAndTheFinishIsAnnouncedOnce() {
+    fun throughTheRunnerThereIsNoExtraReadAtTheReadyTimeAndTheFinishIsAnnouncedOnceByTheOrdinaryRead() {
         val s = Setup()
         var body = company(shipyard(4, "Tros", 12_000.5), shipyard(5, "Great Red Spot", 12_000.5))
         s.game.override = { path -> if (path == "/company") ok(body) else null }
         val daily = IntervalSet(mapOf(Check.COMPANY to 86_400))
         val first = s.runner.step(daily)
         assertTrue("first look is silent", first.alerts.isEmpty())
-        assertEquals("woken 30 min (0.5 game day) + 5 s after the start, though the normal read is daily", s.rig.time.now + 1_800_000 + 5_000, first.nextWakeMs)
+        assertTrue("d36: not woken at the ready time (30 min); the normal daily read decides", (first.nextWakeMs ?: Long.MAX_VALUE) > s.rig.time.now + 1_800_000 + 5_000)
         val reads = { s.paths().count { it == "/company" } }
         val before = reads()
-        s.advance(1_805_000)
+        s.advance(86_400_000)
         body = company() // both done and gone from the list
         val at = s.runner.step(daily)
-        assertEquals("one read at the ready time", before + 1, reads())
+        assertEquals("one ordinary read", before + 1, reads())
         val a = at.alerts.single()
         assertEquals("2 constructions finished", a.title)
         assertTrue(a.text, a.text.contains("A shipyard at Tros") && a.text.contains("A shipyard at Great Red Spot"))

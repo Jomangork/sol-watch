@@ -49,6 +49,7 @@ class CalendarBook(private val store: Store? = null, private val onChange: () ->
                 val passed = item.entry.atMs < nowMs
                 val drop = when {
                     item.dismissed && passed -> true // nothing left to hold back
+                    passed && item.entry.id == STANDING_RESET_ID -> true // d43: the daily reset repeats, so only the upcoming one is shown
                     key in present -> false
                     passed -> nowMs - item.entry.atMs > KEEP_PASSED_MS // it happened: kept for a day, then it goes (the alert is in the history)
                     else -> sourceOf(item.entry) in refreshed // future and the game dropped it
@@ -112,6 +113,7 @@ class CalendarBook(private val store: Store? = null, private val onChange: () ->
     companion object {
         const val STATE = "calendar"
         const val KEEP_PASSED_MS = 24L * 3_600_000L
+        const val STANDING_RESET_ID = "standing_reset"
 
         fun keyOf(e: CalendarEntry): String = "${e.id}@${"%.3f".format(java.util.Locale.ROOT, e.day)}"
 

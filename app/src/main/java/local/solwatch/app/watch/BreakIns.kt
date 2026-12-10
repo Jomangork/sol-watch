@@ -114,7 +114,7 @@ class BreakInWatch(private val store: Store? = null) {
             if (seeded && before != null && before == 0 && t > 0) {
                 out += Alert(
                     "breakin_tries", Priority.LOW, "Break-in tries are back",
-                    "You have $t break-in ${if (t == 1) "try" else "tries"} left.${if (b.lockouts.any { it.untilDay > day }) " A station lockout is still running (see the Calendar)." else ""}",
+                    "You have $t break-in ${if (t == 1) "try" else "tries"} left.${if (b.lockouts.any { it.untilDay > day }) " A station lockout is still running (see the Timeline)." else ""}",
                     day, nowMs, "breakin_tries:${day.toInt()}", "research check", "Research",
                 )
             }
@@ -136,7 +136,7 @@ class BreakInWatch(private val store: Store? = null) {
     }
 }
 
-/** What the "At a glance" card shows; saved by the Runner and read by the Calendar screen. */
+/** What the "At a glance" card shows; saved by the Runner and read by the Home tab. */
 object GlanceD7 {
     const val STATE = "glance_d7"
 

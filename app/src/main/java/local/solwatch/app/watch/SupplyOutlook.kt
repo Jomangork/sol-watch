@@ -4,11 +4,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-/** A delivery of crew supplies on its way to a place: [qty] tonnes landing on game day [arriveDay]. */
+/** A delivery of organic supplies on its way to a place: [qty] tonnes landing on game day [arriveDay]. */
 data class Delivery(val placeId: String, val arriveDay: Double, val qty: Double, val how: String)
 
 /**
- * Where crew supplies on the way can be seen (all read live, 3 Dec 2026):
+ * Where organic supplies on the way can be seen (all read live, 3 Dec 2026):
  *  - pods: `/craft` missions (preparing or transit) with `cargo.crew_supplies`, to `siteId` (or `destinationId` when no site, e.g. LEO);
  *    a crew pod that carries its own supplies counts;
  *  - vehicles: `/industry` `industry.vehicles[]` with a `destinationId` and `arriveDay`; cargo in `cargoGoodId`/`cargoQty` and `extraCargo[]`
@@ -59,7 +59,7 @@ object SupplyDeliveries {
     }
 
     /**
-     * Standing routes that carry crew supplies: place id to the ids of vehicles with a stop that loads `crew_supplies` (alone or among
+     * Standing routes that carry organic supplies: place id to the ids of vehicles with a stop that loads `crew_supplies` (alone or among
      * `also`) and a stop at that place. Their timing is not known (a looping vehicle's next arrival is not in the API), so they only ever
      * add a hint to a warning; they are never counted as a delivery. Seen 3 Dec 2026: a surface train loading 100 t at one place.
      */
@@ -93,20 +93,26 @@ object SupplyDeliveries {
 }
 
 /**
- * Crew supplies falling at a place that has crew (the owner's rules, 3 Dec 2026). From 72 hours before the stock runs out, at each mark (72, 48, 24, 12, 4, 1):
+ * Organic supplies falling at a place that has crew (the owner's rules, 3 Dec 2026). From 72 hours before the stock runs out, at each mark (72, 48, 24, 12, 6, 1; d37). 72, 48 and 24 are Gentle, 12 and below Loud. Also one critical warning about 15 minutes before they run out (no delivery in time):
  *  - a delivery lands in time and brings at least [MIN_DAYS] days of use: ONE QUIET notice ("on the way");
  *  - no delivery, a delivery that lands after the stock runs out, or one too small: URGENT, with the reason.
  * Once supplies are back above the first mark the marks start again.
  * What happens at zero (crew leaving, supplies back) is [CrewRisk].
  */
-class SupplyOutlook(private val store: Store? = null, private val marks: List<Int> = CountdownWatcher.DEFAULT_MARKS) {
+class SupplyOutlook(private val store: Store? = null, private val marks: List<Int> = CountdownWatcher.LEGACY_MARKS) {
     private val crossed = HashMap<String, Int>()
+    /** d37: places whose 15-minute critical warning has gone out in this run-down. */
+    private val critical = HashSet<String>()
 
     init {
         runCatching {
             store?.loadState(STATE)?.let { s ->
                 val o = JSONObject(s)
                 for (k in o.keys()) crossed[k] = o.getInt(k)
+            }
+            store?.loadState(STATE_CRIT)?.let { s ->
+                val a = org.json.JSONArray(s)
+                for (i in 0 until a.length()) critical += a.getString(i)
             }
         }
     }
@@ -131,6 +137,23 @@ class SupplyOutlook(private val store: Store? = null, private val marks: List<In
             val days = s.optDouble("netDaysLeft", Double.NaN)
             if (days.isNaN() || days <= 0.0) continue // at zero: CrewRisk
             val hours = days / clock.timeScale * 24.0
+            // d37: the extra 15-minute critical warning (once per run-down), unless a delivery lands in time and is big enough
+            if (hours > CRITICAL_RESET_HOURS) { if (critical.remove(place)) changed = true }
+            else if (hours <= CRITICAL_HOURS && place !in critical) {
+                critical += place
+                changed = true
+                val draw0 = s.optDouble("drawPerDay", 0.0)
+                val outDay0 = nowDay + days
+                val inTime0 = deliveries.filter { it.placeId == place && it.arriveDay >= nowDay && it.arriveDay <= outDay0 }
+                if (!(inTime0.isNotEmpty() && (draw0 <= 0.0 || inTime0.sumOf { it.qty } >= draw0 * MIN_DAYS))) {
+                    val where0 = placeNames[place] ?: GameText.tidy(place)
+                    out += Alert(
+                        "supplies_critical", Priority.URGENT, "Organic supplies run out at $where0 in 15 minutes",
+                        "Organic supplies at $where0 run out in about 15 minutes and nothing lands in time. The crew will start to leave.",
+                        nowDay, nowMs, "supplycrit:$place:${nowMs / 3_600_000L}", "company check", "Company", critical = true,
+                    )
+                }
+            }
             val index = marks.indexOfLast { hours <= it }
             val before = crossed[place]
             if (index < 0) { // above the first mark again
@@ -156,7 +179,7 @@ class SupplyOutlook(private val store: Store? = null, private val marks: List<In
                 val d = inTime.first()
                 out += Alert(
                     "supplies_incoming", Priority.LOW, "Supplies falling at $where, delivery on the way",
-                    "Crew supplies at $where run out in $left. A ${d.how} with ${t(d.qty)} t lands in ${landsText(d)}.",
+                    "Organic supplies at $where run out in $left. A ${d.how} with ${t(d.qty)} t lands in ${landsText(d)}.",
                     nowDay, nowMs, key, "company check", "Company",
                 )
                 continue
@@ -166,19 +189,30 @@ class SupplyOutlook(private val store: Store? = null, private val marks: List<In
                 inTime.isEmpty() -> "The first delivery (a ${mine.first().how}) lands in ${landsText(mine.first())}, after the supplies run out. Crew will leave in the gap."
                 else -> "The delivery in time is too small: ${t(inTimeQty)} t covers under ${MIN_DAYS.toInt()} days of use."
             }
+            val loud = mark <= LOUD_AT_HOURS
             out += Alert(
-                "supplies_gap", Priority.URGENT, "Crew supplies running out at $where",
-                "Crew supplies at $where run out in $left. $why",
+                if (loud) "supplies_gap" else "supplies_gap_early", if (loud) Priority.URGENT else Priority.NORMAL, "Organic supplies running out at $where",
+                "Organic supplies at $where run out in $left. $why",
                 nowDay, nowMs, key, "company check", "Company",
             )
         }
         if (crossed.keys.retainAll(seen)) changed = true
-        if (changed) runCatching { store?.saveState(STATE, JSONObject().also { o -> crossed.forEach { (k, v) -> o.put(k, v) } }.toString()) }
+        if (critical.retainAll(seen)) changed = true
+        if (changed) runCatching {
+            store?.saveState(STATE, JSONObject().also { o -> crossed.forEach { (k, v) -> o.put(k, v) } }.toString())
+            store?.saveState(STATE_CRIT, org.json.JSONArray(critical.toList()).toString())
+        }
         return out
     }
 
     companion object {
         const val STATE = "supply_outlook"
+        const val STATE_CRIT = "supply_outlook_crit"
+
+        /** Marks at or below this many hours are Loud; the earlier ones are Gentle (d37). */
+        const val LOUD_AT_HOURS = 12
+        const val CRITICAL_HOURS = 0.25
+        const val CRITICAL_RESET_HOURS = 1.0
 
         /** A delivery has to bring at least this many days of use (game days) to count as covering the place. */
         const val MIN_DAYS = 3.0
@@ -189,7 +223,7 @@ class SupplyOutlook(private val store: Store? = null, private val marks: List<In
          */
         fun gapLines(
             companyBody: String, deliveries: List<Delivery>, placeNames: Map<String, String>, clock: GameClock?, nowMs: Long,
-            standing: Map<String, List<Long>> = emptyMap(), firstMarkHours: Int = CountdownWatcher.DEFAULT_MARKS.first(),
+            standing: Map<String, List<Long>> = emptyMap(), firstMarkHours: Int = CountdownWatcher.LEGACY_MARKS.first(),
         ): List<AttentionLine> {
             if (clock == null) return emptyList()
             val arr = runCatching { JSONObject(companyBody).optJSONArray("sustainment") }.getOrNull() ?: return emptyList()
@@ -216,8 +250,8 @@ class SupplyOutlook(private val store: Store? = null, private val marks: List<In
                     inTime.isEmpty() -> "The first delivery lands after the supplies run out."
                     else -> "The delivery in time is too small."
                 }
-                val hint = standing[place]?.let { " A standing route carries crew supplies there, but I cannot time it." } ?: ""
-                out += AttentionLine("gap", "Crew supplies running out at $where", "Out in $left. $why$hint")
+                val hint = standing[place]?.let { " A standing route carries organic supplies there, but I cannot time it." } ?: ""
+                out += AttentionLine("gap", "Organic supplies running out at $where", "Out in $left. $why$hint")
             }
             return out
         }

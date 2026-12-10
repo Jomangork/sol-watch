@@ -162,7 +162,7 @@ class TripWatcher(private val fleet: Boolean, private val soonMinutes: Int = 30)
     }).toString()
 
     companion object {
-        fun restore(json: String, fleet: Boolean): TripWatcher = TripWatcher(fleet).also { w ->
+        fun restore(json: String, fleet: Boolean, soonMinutes: Int = 30): TripWatcher = TripWatcher(fleet, soonMinutes).also { w ->
             runCatching {
                 val o = JSONObject(json)
                 w.seeded = o.optBoolean("seeded")

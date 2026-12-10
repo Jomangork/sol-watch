@@ -72,6 +72,7 @@ object CraftParse {
  *    decommissioned ourselves is not), failed, anything else = "is now X"; a craft we abandoned (derelict) drifting on is not news;
  *  - safe mode caused by a hazard is one line per hazard ("N craft entered safe mode"), one we set ourselves is per craft;
  *  - a new loss (ids only grow) names the craft, cause, crew and value; escape capsules are announced when they appear and when they go.
+ * d36: launches and completions found in one read are grouped into one alert each (see [groupPerRead]); arrivals keep their due-time read.
  * Arrivals are not polled for: [nextDueMs] says when the next craft in transit is due so the scheduler can read once just
  * after it (several arrivals within a minute share one read). A craft late past its time is looked at once a minute for a few minutes.
  */
@@ -165,6 +166,33 @@ class CraftWatcher(private val slackMs: Long = 5_000, private val retryMs: Long 
         safe.clear(); safe.addAll(data.safeMode.keys)
         newestLoss = max(newestLoss, data.losses.maxOfOrNull { it.optLong("id", 0) } ?: 0L)
         seeded = true
+        return groupPerRead(out)
+    }
+
+    /**
+     * d36: launches and completions found in the same read are one alert per kind ("3 craft launched", with a line each),
+     * so a busy minute is one notification. A single one keeps its own text. The kind ids stay the same.
+     */
+    private fun groupPerRead(alerts: List<Alert>): List<Alert> {
+        val launched = alerts.filter { it.kind == "craft_launched" }
+        val completed = alerts.filter { it.kind == "craft_completed" }
+        if (launched.size <= 1 && completed.size <= 1) return alerts
+        fun merge(list: List<Alert>, title: (Int) -> String): List<Alert> = when {
+            list.size <= 1 -> list
+            else -> {
+                val first = list.maxByOrNull { it.realMs }!!
+                listOf(first.copy(title = title(list.size), text = list.joinToString("\n") { "• ${it.text}" }, key = "group:" + list.joinToString(",") { it.key }))
+            }
+        }
+        val groups = merge(launched) { "$it craft launched" } + merge(completed) { "$it craft missions complete" }
+        // the group stands where its first member was, so the order of the rest does not change
+        val out = ArrayList<Alert>()
+        val placed = HashSet<String>()
+        for (x in alerts) {
+            if (x.kind != "craft_launched" && x.kind != "craft_completed") { out += x; continue }
+            val g = groups.firstOrNull { it.kind == x.kind } ?: continue
+            if (placed.add(g.kind)) out += g
+        }
         return out
     }
 
@@ -199,11 +227,7 @@ class CraftWatcher(private val slackMs: Long = 5_000, private val retryMs: Long 
         fun tidy(id: String): String = id.replace('_', ' ').replace(':', ' ').trim().replaceFirstChar { it.uppercase() }.ifEmpty { "somewhere" }
 
         /** Money in the game is millions of dollars. */
-        fun money(millions: Double): String = when {
-            millions.isNaN() -> "unknown"
-            millions >= 1000 -> "$%.2fB".format(java.util.Locale.ROOT, millions / 1000)
-            else -> "$%.0fM".format(java.util.Locale.ROOT, millions)
-        }
+        fun money(millions: Double): String = if (millions.isNaN()) "unknown" else MoneyText.rate(millions)
 
         private fun capsuleKey(o: JSONObject) = if (o.has("id") && !o.isNull("id")) o.get("id").toString() else "h" + o.toString().hashCode()
         private fun describeCapsule(o: JSONObject): String {

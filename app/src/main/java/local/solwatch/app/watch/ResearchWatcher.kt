@@ -24,7 +24,7 @@ import kotlin.math.roundToLong
  */
 class ResearchWatcher(
     private val graceMs: Long = 180_000,
-    private val warnMs: Long = 300_000,
+    private val warnMs: Long = 900_000,
     private val maxFired: Int = 500,
 ) {
     private var seeded = false
@@ -326,7 +326,7 @@ class ResearchWatcher(
         if (arr == null) emptyList() else (0 until arr.length()).map { arr.optString(it) }
 
     companion object {
-        fun restore(json: String, graceMs: Long = 180_000, warnMs: Long = 300_000): ResearchWatcher =
+        fun restore(json: String, graceMs: Long = 180_000, warnMs: Long = 900_000): ResearchWatcher =
             ResearchWatcher(graceMs, warnMs).also { it.restoreFrom(json) }
 
         /** Game days equal real hours. */

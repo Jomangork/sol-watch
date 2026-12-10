@@ -19,4 +19,6 @@ data class Alert(
     val key: String,
     val source: String,
     val topic: String,
+    /** d37: a 15-minute "this will halt" warning. With the quiet-hours setting "let critical warnings through" on, it keeps its sound at night. */
+    val critical: Boolean = false,
 )

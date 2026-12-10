@@ -309,16 +309,29 @@ class SolWidget : AppWidgetProvider() {
             }
             if (size == Size.LARGE || size == Size.XL) {
                 // each block opens the part of the app it belongs to
-                fun go(tab: Int, code: Int, topic: String? = null) = PendingIntent.getActivity(
+                // a route text (watch/TabRoute.kt); request codes 21 to 24 stay the same
+                fun go(route: String, code: Int) = PendingIntent.getActivity(
                     context, code,
-                    Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, tab).also { i -> topic?.let { i.putExtra(MainActivity.EXTRA_TOPIC, it) } }
+                    Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_ROUTE, route)
                         .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
-                views.setOnClickPendingIntent(R.id.w_res_card, go(1, 21, "Research"))
-                views.setOnClickPendingIntent(R.id.w_alert_card, go(3, 22))
-                views.setOnClickPendingIntent(R.id.w_att_card, go(0, 23))
-                views.setOnClickPendingIntent(R.id.w_next_card, go(1, 24, "World"))
+                views.setOnClickPendingIntent(R.id.w_res_card, go("timeline/next?topic=Research", 21))
+                // d36: the alert on the card opens its full text; with no fresh urgent alert the card still opens Timeline > Urgent
+                fun alertFull(key: String, code: Int) = PendingIntent.getActivity(
+                    context, code,
+                    Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_ALERTS, local.solwatch.app.watch.AlertFull.pack(listOf(key)))
+                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                val freshUrgent = alertsToday.filter { it.priority == Priority.URGENT }.maxByOrNull { it.realMs }?.takeIf { now - it.realMs < URGENT_FRESH_MS }
+                views.setOnClickPendingIntent(R.id.w_alert_card, if (freshUrgent != null) alertFull(freshUrgent.key, 22) else go("timeline/past?topic=Urgent", 22))
+                if (size == Size.XL) { // the recent-alert rows (filled in fillXl, same order) each open their own alert
+                    val recentRows = listOf(R.id.w_rrow0, R.id.w_rrow1, R.id.w_rrow2, R.id.w_rrow3)
+                    alertsToday.sortedByDescending { it.realMs }.take(3).forEachIndexed { i, a -> views.setOnClickPendingIntent(recentRows[i], alertFull(a.key, 41 + i)) }
+                }
+                views.setOnClickPendingIntent(R.id.w_att_card, go("home", 23)) // the attention card: Home, where Needs you now and the warning strip live
+                views.setOnClickPendingIntent(R.id.w_next_card, go("timeline/next?topic=World", 24))
             }
             return views
         }

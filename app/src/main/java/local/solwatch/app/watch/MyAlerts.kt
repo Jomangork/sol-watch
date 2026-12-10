@@ -90,7 +90,7 @@ data class MyValues(
     val income: Double? = null,
     /** "place|good" to real hours until it runs out; only stocks that are falling. */
     val stockHours: Map<String, Double> = emptyMap(),
-    /** Place to real hours until its crew supplies run out (places with crew). */
+    /** Place to real hours until its organic supplies run out (places with crew). */
     val supplyHours: Map<String, Double> = emptyMap(),
     val researchMinutes: Double? = null,
     val researchName: String? = null,
@@ -146,7 +146,7 @@ class MyAlertsEngine {
     fun status(r: MyRule, v: MyValues, names: MyNames): String {
         val x = valueOf(r, v)
         val now = when (r.kind) {
-            MyRule.MONEY_BELOW, MyRule.MONEY_ABOVE -> v.money?.let { "Now ${GlanceText.money(it)}" }
+            MyRule.MONEY_BELOW, MyRule.MONEY_ABOVE -> v.money?.let { "Now ${GlanceText.moneyPrecise(it)}" }
             MyRule.INCOME_BELOW -> v.income?.let { "Now ${GlanceText.income(it)}" }
             MyRule.STOCK_HOURS -> x?.let { "Runs out in ${hours(it)}" } ?: "Not running down now"
             MyRule.SUPPLIES_HOURS -> x?.let { "Supplies last ${hours(it)}" } ?: "No figure now"
@@ -161,9 +161,9 @@ class MyAlertsEngine {
         val place = names.places[r.place] ?: r.place
         val good = names.goods[r.good] ?: r.good
         return when (r.kind) {
-            MyRule.MONEY_BELOW -> "Money below ${GlanceText.money(r.value)}"
-            MyRule.MONEY_ABOVE -> "Money above ${GlanceText.money(r.value)}"
-            MyRule.INCOME_BELOW -> if (r.value == 0.0) "Income turns negative" else "Income below ${GlanceText.money(r.value)}/day"
+            MyRule.MONEY_BELOW -> "Money below ${GlanceText.moneyPrecise(r.value)}"
+            MyRule.MONEY_ABOVE -> "Money above ${GlanceText.moneyPrecise(r.value)}"
+            MyRule.INCOME_BELOW -> if (r.value == 0.0) "Income turns negative" else "Income below ${GlanceText.moneyPrecise(r.value)}/day"
             MyRule.STOCK_HOURS -> "$good at $place runs out within ${num(r.value)} h"
             MyRule.SUPPLIES_HOURS -> "Organic supplies at $place run out within ${num(r.value)} h"
             MyRule.RESEARCH_MINUTES -> "Current research finishes within ${num(r.value)} min"
@@ -177,11 +177,11 @@ class MyAlertsEngine {
         val title: String
         val text: String
         when (r.kind) {
-            MyRule.MONEY_BELOW -> { title = "Money below ${GlanceText.money(r.value)}"; text = "Money is ${exact(x, r.value)}, under your line of ${GlanceText.money(r.value)}." }
-            MyRule.MONEY_ABOVE -> { title = "Money above ${GlanceText.money(r.value)}"; text = "Money is ${exact(x, r.value)}, over your line of ${GlanceText.money(r.value)}." }
+            MyRule.MONEY_BELOW -> { title = "Money below ${GlanceText.moneyPrecise(r.value)}"; text = "Money is ${exact(x, r.value)}, under your line of ${GlanceText.moneyPrecise(r.value)}." }
+            MyRule.MONEY_ABOVE -> { title = "Money above ${GlanceText.moneyPrecise(r.value)}"; text = "Money is ${exact(x, r.value)}, over your line of ${GlanceText.moneyPrecise(r.value)}." }
             MyRule.INCOME_BELOW -> {
-                title = if (r.value == 0.0) "Income turned negative" else "Income below ${GlanceText.money(r.value)}/day"
-                text = "Income is ${GlanceText.income(x)}, under your line of ${if (r.value == 0.0) "zero" else GlanceText.money(r.value) + "/day"}."
+                title = if (r.value == 0.0) "Income turned negative" else "Income below ${GlanceText.moneyPrecise(r.value)}/day"
+                text = "Income is ${GlanceText.income(x)}, under your line of ${if (r.value == 0.0) "zero" else GlanceText.moneyPrecise(r.value) + "/day"}."
             }
             MyRule.STOCK_HOURS -> { title = "$good running low at $place"; text = "$good at $place runs out in ${hours(x)} at the current use (your line: within ${num(r.value)} h)." }
             MyRule.SUPPLIES_HOURS -> { title = "Organic supplies low at $place"; text = "Organic supplies at $place run out in ${hours(x)} (your line: within ${num(r.value)} h)." }
@@ -197,8 +197,8 @@ class MyAlertsEngine {
 
     /** The money figure; with more digits when it would otherwise read the same as the line ("$93.72B" over "$93.72B"). */
     private fun exact(x: Double, line: Double): String {
-        val plain = GlanceText.money(x)
-        if (plain != GlanceText.money(line)) return plain
+        val plain = GlanceText.moneyPrecise(x)
+        if (plain != GlanceText.moneyPrecise(line)) return plain
         return if (abs(x) >= 1000) "$" + "%.3f".format(java.util.Locale.ROOT, x / 1000) + "B" else "$" + "%.1f".format(java.util.Locale.ROOT, x) + "M"
     }
 
@@ -238,7 +238,7 @@ data class MyChoices(
 
 /** Turns reads the app makes anyway into the figures the rules compare against. */
 object MyValuesParse {
-    /** Real hours until crew supplies run out, per place with crew, from `/company` `sustainment[]`. */
+    /** Real hours until organic supplies run out, per place with crew, from `/company` `sustainment[]`. */
     fun supplies(body: String, clock: GameClock?): Map<String, Double> {
         if (clock == null) return emptyMap()
         val arr = JSONObject(body).optJSONArray("sustainment") ?: return emptyMap()

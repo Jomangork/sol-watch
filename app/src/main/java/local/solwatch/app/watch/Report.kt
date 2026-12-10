@@ -117,7 +117,7 @@ object ReportBuilder {
             val set = choice.set()
             line("  " + Check.values().filter { it in Runner.HANDLED }.joinToString(", ") { "${it.label} ${Presets.label(set.intervalSec(it))}" })
         }
-        line("Ignore: companies ${i.ignore.companies}, places ${i.ignore.places}, chat muted ${i.ignore.chatCompanies}, Earth/Moon ${onOff(i.ignore.earthMoon)}.")
+        line("Ignore: companies ${i.ignore.companies}, places ${i.ignore.places}, chat muted ${i.ignore.chatCompanies}.")
         line("Quiet hours: " + if (i.quiet.enabled) "on, ${QuietHours.label(i.quiet.startMin)} to ${QuietHours.label(i.quiet.endMin)}, Loud alerts ${if (i.quiet.loudBreaksThrough) "still ring" else "come as Silent"}, Gentle come as Silent; quiet right now: ${if (i.quiet.isQuiet(i.nowMs)) "yes" else "no"}." else "off.")
         line("Category levels: " + AlertKinds.categories.joinToString(", ") { "$it=${i.policy.categoryLevel(it).label}${if (it in i.policy.categories) " (changed)" else ""}" })
         val own = AlertKinds.all.filter { it.id in i.policy.overrides }
@@ -130,7 +130,7 @@ object ReportBuilder {
 
         title("Calendar")
         val passed = i.calendar.count { it.atMs < i.nowMs }
-        line("${i.calendar.size} entries: $passed waiting to be dismissed, ${i.calendar.size - passed} coming up.")
+        line("${i.calendar.size} entries: $passed passed in the last 24 hours (they clear themselves), ${i.calendar.size - passed} coming up.")
         i.calendar.filter { it.atMs >= i.nowMs }.take(5).forEach { line("  ${full(it.atMs)}  ${it.title}") }
 
         title("Recent alerts (newest first, up to 25)")

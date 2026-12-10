@@ -58,7 +58,7 @@ fun LookCard() {
                 FilterChip(selected = look.clock == c, onClick = { Graph.setLook(context, look.copy(clock = c)) }, label = { Text(c.label) })
             }
         }
-        Text("Used for every time the app shows: alerts, the calendar, quiet hours and the Watch screen.", style = MaterialTheme.typography.bodySmall)
+        Text("Used for every time the app shows: alerts, the calendar, quiet hours and Home.", style = MaterialTheme.typography.bodySmall)
     }
     Section("Show times as") {
         val w by Graph.widgetState
@@ -66,7 +66,7 @@ fun LookCard() {
             FilterChip(selected = w.comingTimes == WidgetSettings.COUNTDOWN, onClick = { Graph.setWidget(context, w.copy(comingTimes = WidgetSettings.COUNTDOWN)) }, label = { Text("Countdown (1h 39m)") })
             FilterChip(selected = w.comingTimes == WidgetSettings.CLOCK, onClick = { Graph.setWidget(context, w.copy(comingTimes = WidgetSettings.CLOCK)) }, label = { Text("Clock (${TimeText.clockOf(System.currentTimeMillis() + 5_400_000L)})") })
         }
-        Text("Applies to the widget, the Calendar and the Watch tab. On the widget the clock choice is used in every list: \"5:42 PM\" for anything within 23 hours of now, \"Sat 5:42 PM\" within a week, \"8 Dec\" further away. Across midnight, a time within 23 hours gets a marker like on a flight arrival: \"1:15 AM +1\" is tomorrow, \"11:10 PM -1\" is yesterday. In the Calendar and the Watch tab it decides which comes first, the countdown or the clock time.", style = MaterialTheme.typography.bodySmall)
+        Text("Applies to the widget and the Calendar. On the widget the clock choice is used in every list: \"5:42 PM\" for anything within 23 hours of now, \"Sat 5:42 PM\" within a week, \"8 Dec\" further away. Across midnight, a time within 23 hours gets a marker like on a flight arrival: \"1:15 AM +1\" is tomorrow, \"11:10 PM -1\" is yesterday. In the Calendar it decides which comes first, the countdown or the clock time.", style = MaterialTheme.typography.bodySmall)
     }
     }
 }

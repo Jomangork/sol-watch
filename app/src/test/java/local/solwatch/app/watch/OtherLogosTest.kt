@@ -42,7 +42,7 @@ class OtherLogosTest {
     fun the_company_is_read_from_a_chat_title_and_only_a_chat_title() {
         assertEquals("Orion Industries", GameLogo.chatCompany("Global chat: Orion Industries"))
         assertEquals("Transplanetary Heavy Ind. & LS.", GameLogo.chatCompany("Alliance chat: Transplanetary Heavy Ind. & LS."))
-        assertNull(GameLogo.chatCompany("Fission fuel low at Galileo Regio"))
+        assertNull(GameLogo.chatCompany("Enriched uranium low for the fission plants at Galileo Regio"))
         assertNull(GameLogo.chatCompany("Global chat: 5 earlier messages".replace("5 earlier messages", "")))
     }
 

@@ -10,7 +10,7 @@ import org.json.JSONObject
  *
  *  - [companies]: fleets of these companies never raise an "incoming fleet" alert;
  *  - [places]: nothing incoming to these places raises an alert;
- *  - [earthMoon]: Earth and Moon space is ignored (starts On, as in the old app) unless our alliance is marked hostile;
+ *  - [earthMoon]: NOT READ since d25 (kept so saved settings load); Earth and Moon space now follows the game's rules in Combat.kt;
  *  - [chatCompanies]: chat messages from these companies are not alerted.
  * Ignoring never touches battles that involve us: those always come through.
  */

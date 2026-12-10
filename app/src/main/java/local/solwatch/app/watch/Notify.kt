@@ -89,6 +89,8 @@ data class PlannedNotification(
     val catchUp: Boolean,
     /** True when every alert in it is a chat message: audible chat uses the chat tone, whatever Loud or Gentle tone is picked. */
     val chat: Boolean = false,
+    /** d36: the [Alert.key]s inside it, so a tap can open their full text (empty for tests and notifications brought back after an update). */
+    val keys: List<String> = emptyList(),
 )
 
 /**
@@ -143,26 +145,26 @@ class Notifier(
             if (level == NotifyLevel.NONE) return null
             return PlannedNotification(
                 idFor(alerts), level, "While you were away", "${alerts.size} things happened",
-                alerts.map { line(it) }, latest, catchUp = true,
+                alerts.map { line(it) }, latest, catchUp = true, keys = alerts.map { it.key },
             )
         }
 
-        val shown = alerts.map { it to adjusted(policy.levelFor(it)) }.filter { it.second != NotifyLevel.NONE }
+        val shown = alerts.map { it to adjusted(policy.levelFor(it), it.critical) }.filter { it.second != NotifyLevel.NONE }
         if (shown.isEmpty()) return null
         val level = shown.minOf { it.second } // loudest wins (enum order)
         val allChat = shown.all { it.first.kind.startsWith("chat_") }
         if (shown.size == 1) {
             val a = shown[0].first
-            return PlannedNotification(idFor(listOf(a)), level, a.title, a.text, listOf(a.text), a.realMs, catchUp = false, chat = allChat)
+            return PlannedNotification(idFor(listOf(a)), level, a.title, a.text, listOf(a.text), a.realMs, catchUp = false, chat = allChat, keys = listOf(a.key))
         }
         return PlannedNotification(
             idFor(shown.map { it.first }), level, "${shown.size} SOL alerts", shown[0].first.title,
-            shown.map { line(it.first) }, shown.maxOf { it.first.realMs }, catchUp = false, chat = allChat,
+            shown.map { line(it.first) }, shown.maxOf { it.first.realMs }, catchUp = false, chat = allChat, keys = shown.map { it.first.key },
         )
     }
 
-    private fun adjusted(level: NotifyLevel): NotifyLevel {
-        val l = quiet.apply(level, nowMs(), zone)
+    private fun adjusted(level: NotifyLevel, critical: Boolean = false): NotifyLevel {
+        val l = quiet.apply(level, nowMs(), zone, critical)
         return if (nowMs() < muteUntilMs && (l == NotifyLevel.LOUD || l == NotifyLevel.GENTLE)) NotifyLevel.SILENT else l
     }
 
@@ -193,26 +195,29 @@ object AlertKinds {
     val all: List<Info> = listOf(
         Info("research_finished", "Research finished", "A research project is done. If the next one started right then, the same alert says so.", "Research", null),
         Info("research_idle", "Research lab idle", "Nothing is researching and nothing started.", "Research", null),
-        Info("research_ending_soon", "Research ending soon", "About 5 minutes before the current project completes.", "Research", null),
+        Info("research_ending_soon", "Research ending soon", "About 15 minutes before the current project completes.", "Research", null),
         Info("research_stopped", "Research stopped", "A project stopped without finishing and nothing replaced it (sent after a short wait, in case the next one starts).", "Research", null),
         Info("research_switched", "Research switched", "You replaced the running project with another: one alert says which stopped and which started.", "Research", null),
         Info("research_started", "Research started", "A new project began on its own (when one finished right before, it is part of the finished alert instead).", "Research", NotifyLevel.NONE),
-        Info("calendar_reminder", "Calendar reminder", "A reminder you set yourself on a calendar entry (Calendar, open an entry, Remind me).", "Calendar", null),
-        Info("own_date", "My own date", "A date you typed in on the Calendar (My own dates) has come.", "Calendar", null),
+        Info("calendar_reminder", "Calendar reminder", "A reminder you set yourself on a dated thing (Timeline, open an entry, Remind me).", "Calendar", null),
+        Info("own_date", "My own date", "A date you typed in on the Timeline (My own dates) has come.", "Calendar", null),
         Info("comms_limit", "Comms satellite limit", "You fly 36 or more of the 40 comms satellites a company may have; the ones past 40 lose their income.", "Craft", null),
         Info("expertise_level", "Expertise level earned", "Your work in an expertise track passed the line for a new level (pick it in HQ > Expertise).", "Company", null),
         Info("breakin_lockout_end", "Break-in lockout over", "A lockout after a failed break-in (Curie, Cameron) has ended and you can try again.", "Research", null),
         Info("ueg_tier", "UEG tier changed", "Your UEG tier (trusted, partner, ally, guardian) rose or fell.", "Politics", null),
-        Info("crew_walkoff", "Crew supplies out", "A place with crew has run out of supplies; frontier crews without supplies start to leave (settlers go back to Earth). Also sent for each drop in a short place's crew count, including a drop just after supplies return.", "Company", NotifyLevel.LOUD),
+        Info("crew_walkoff", "Organic supplies out", "A place with crew has run out of supplies; frontier crews without supplies start to leave (settlers go back to Earth). Also sent for each drop in a short place's crew count, including a drop just after supplies return.", "Company", NotifyLevel.LOUD),
         Info("research2_done", "Second research slot", "The project in the second research slot ended, or the slot is idle.", "Research", null),
-        Info("crew_organics", "Crew without organics", "Crew are on their way to a place that has no crew supplies and none on the way.", "Craft", null),
-        Info("supplies_incoming", "Supplies falling, delivery coming", "Crew supplies at a place with crew run out within 72 hours but a big enough delivery lands in time (quiet).", "Company", NotifyLevel.SILENT),
-        Info("supplies_gap", "Crew supplies running out", "Crew supplies at a place with crew run out within 72 hours and nothing is on the way, it lands too late, or it is too small.", "Company", NotifyLevel.LOUD),
-        Info("supplies_restored", "Crew supplies back", "A place that ran out of crew supplies has supplies again; says how many crew were lost and how many remain.", "Company", null),
+        Info("facility_seized", "Alliance facility seized", "Another company seized a shipyard, navy base, depot or works of YOUR alliance, with the time left to decide what happens next. Other alliances' facilities stay silent.", "Politics", NotifyLevel.LOUD),
+        Info("crew_organics", "Crew without organics", "Crew are on their way to a place that has no organic supplies and none on the way.", "Craft", null),
+        Info("supplies_incoming", "Supplies falling, delivery coming", "Organic supplies at a place with crew run out within 72 hours but a big enough delivery lands in time (quiet).", "Company", NotifyLevel.SILENT),
+        Info("supplies_gap", "Organic supplies running out (12 h and less)", "Organic supplies at a place with crew run out within 12 hours and nothing is on the way, it lands too late, or it is too small.", "Company", NotifyLevel.LOUD),
+        Info("supplies_gap_early", "Organic supplies running out (72, 48 and 24 h)", "Organic supplies at a place with crew run out in 3, 2 or 1 days and nothing is on the way, it lands too late, or it is too small.", "Company", null),
+        Info("supplies_critical", "Organic supplies: 15 minutes left", "Critical: organic supplies at a place with crew run out in about 15 minutes and nothing lands in time. Can break through quiet hours (Settings).", "Company", NotifyLevel.LOUD),
+        Info("supplies_restored", "Organic supplies back", "A place that ran out of organic supplies has supplies again; says how many crew were lost and how many remain.", "Company", null),
         Info("breakin_used", "Break-in try used", "You used a break-in try; says when the next one comes back (a try returns one game day after it is used). Quiet by default.", "Research", NotifyLevel.SILENT),
         Info("breakin_tries", "Break-in tries back", "A break-in try is available again after you used one. Gentle by default.", "Research", NotifyLevel.GENTLE),
-        Info("calendar_countdown", "Calendar countdown", "72, 48, 24, 12, 4 and 1 hours before big dated changes, such as the landing rules.", "Calendar", null),
-        Info("incoming_fleet", "Incoming fleet", "A rival warship fleet is heading for one of our places. Sent even for what is already under way when the app starts.", "Combat", NotifyLevel.LOUD),
+        Info("calendar_countdown", "Calendar countdown", "72, 24, 12, 6 and 1 hours before big dated changes, such as the landing rules.", "Calendar", null),
+        Info("incoming_fleet", "Incoming fleet", "A warship fleet that is not on our side is heading for one of our places: unmarked, marked Rival by our alliance, or running dark (transponder off). Earth and Moon space only once fighting is open there, and never the UEG Navy unless we are branded terrorists or marked hostile. Sent even for what is already under way when the app starts.", "Combat", NotifyLevel.LOUD),
         Info("guard_chase", "Guard duty chase", "A fleet on Guard station or Guard orbit duty left its post on its own to intercept a fleet (it names the fleet, where it is heading and when it lands). This is how a fight can start without an order.", "Combat", null),
         Info("guard_post", "Guard duty chase over", "A fleet that was chasing on guard duty is no longer chasing (back at its post or stopped).", "Combat", NotifyLevel.SILENT),
         Info("guard_note", "Guard duty note", "The game's own note about a guard duty, for example why a chase could not start.", "Combat", NotifyLevel.SILENT),
@@ -221,6 +226,7 @@ object AlertKinds {
         Info("wreck_ally", "Allied ships wrecked", "Ships of your alliance (or its navy) were wrecked: one alert per battle, with the ship types.", "Allies", null),
         Info("combat_ally", "Allied combat", "A fight under way or a siege that involves your alliance but not you.", "Allies", null),
         Info("ally_fleet", "Allied fleet heading for us", "A warship fleet of your alliance (or its navy) is heading for one of our places. Quiet by default: no sound.", "Allies", null),
+        Info("friendly_fleet", "Friendly fleet heading for us", "A warship fleet of a company our alliance marks Friendly or Ally is heading for one of our places. Quiet by default: no sound.", "Allies", null),
         Info("battle_ours", "Battle involving us", "A battle where we or an ally fought.", "Combat", NotifyLevel.LOUD),
         Info("combat_ours", "Siege or fight involving us", "A new siege, fight or wreck that names us or an ally.", "Combat", NotifyLevel.LOUD),
         Info("our_combat", "Our fleet in combat", "One of our own fleets is in a battle, duel or siege.", "Combat", NotifyLevel.LOUD),
@@ -235,7 +241,7 @@ object AlertKinds {
         Info("craft_status", "Craft status changed", "A craft changed to some other status.", "Craft", null),
         Info("fleet_left", "Our fleet left", "One of our fleets left for another place, with when it lands. History only by default.", "Craft", NotifyLevel.SILENT),
         Info("fleet_rerouted", "Our fleet diverted", "A fleet in flight now heads for a new place or lands at a new time.", "Craft", null),
-        Info("fleet_soon", "Our fleet lands soon", "About 30 minutes before one of our fleets lands.", "Craft", null),
+        Info("fleet_soon", "Our fleet lands soon", "About 15 minutes before one of our fleets lands.", "Craft", null),
         Info("fleet_landed", "Our fleet landed", "One of our fleets landed.", "Craft", null),
         Info("elevator_booked", "Elevator cargo booked", "A space elevator booking of yours, with when it arrives. History only by default.", "Craft", NotifyLevel.SILENT),
         Info("elevator_soon", "Elevator cargo arrives soon", "About 30 minutes before elevator cargo of yours arrives.", "Craft", null),
@@ -250,20 +256,27 @@ object AlertKinds {
         Info("build_cancelled", "Ship build left the queue", "A ship build left the yard list before its ready time.", "Company", null),
         Info("refit_started", "Refit started", "A refit began, with its ready time.", "Company", NotifyLevel.NONE),
         Info("build_started", "Ship build started", "A ship build began, with its ready time.", "Company", NotifyLevel.NONE),
-        Info("storage_filling", "Storage filling (72 and 48 h)", "A store of ours will be full in about 3 or 2 days at today's rates.", "Industry", null),
-        Info("storage_filling_soon", "Storage filling (24 h and less)", "A store of ours will be full within a day (24, 12, 4 and 1 hour warnings).", "Industry", NotifyLevel.LOUD),
-        Info("stock_running_out", "Stock running out (72 and 48 h)", "A good our sites use will run out in about 3 or 2 days at the current use. One message per place.", "Industry", null),
+        Info("storage_filling", "Storage filling (72, 48 and 24 h)", "A store of ours will be full in about 3, 2 or 1 days at today's rates.", "Industry", null),
+        Info("storage_filling_soon", "Storage filling (12 h and less)", "A store of ours will be full within half a day (12, 6 and 1 hour warnings).", "Industry", NotifyLevel.LOUD),
+        Info("stock_running_out", "Stock running out (72, 48 and 24 h)", "A good our sites use will run out in about 3, 2 or 1 days at the current use. One message per place.", "Industry", null),
         Info("stock_delivery_expected", "Stock falling, a route serves it", "A good our sites use is falling, and a train or other route that carries it stops there but cannot be timed (quiet).", "Industry", NotifyLevel.SILENT),
-        Info("stock_running_out_soon", "Stock running out (24 h and less)", "A good our sites use will run out within a day (24, 12, 4 and 1 hour warnings).", "Industry", NotifyLevel.LOUD),
+        Info("stock_running_out_soon", "Stock running out (12 h and less)", "A good our sites use will run out within half a day (12, 6 and 1 hour warnings).", "Industry", NotifyLevel.LOUD),
+        Info("stock_critical", "Mechanical supplies or Helium-3: 15 minutes left", "Critical: mechanical supplies or Helium-3 at a place run out in about 15 minutes; sites there will stop. Can break through quiet hours (Settings).", "Industry", NotifyLevel.LOUD),
         Info("construction_finished", "Construction finished", "A building job from your construction list is done: a shipyard, a habitat or site upgrade, a new facility. Several at once are one message.", "Company", null),
         Info("facility_upgraded", "Facility upgraded", "A company facility (HQ, lab, launch complex, ...) went up a level.", "Company", null),
         Info("queue_blocked", "Queued action blocked", "The game says a queued launch or build cannot go ahead yet, with its reason. Research queues are left out.", "Company", null),
-        Info("supplies_low", "Organic supplies low (72 and 48 h)", "Organic supplies at a place with crew will run out in about 3 or 2 days.", "Company", null),
-        Info("supplies_low_soon", "Organic supplies low (24 h and less)", "Organic supplies at a place with crew will run out within a day (24, 12, 4 and 1 hour warnings).", "Company", NotifyLevel.LOUD),
+        Info("supplies_low", "Organic supplies low (72, 48 and 24 h)", "Organic supplies at a place with crew will run out in about 3, 2 or 1 days.", "Company", null),
+        Info("supplies_low_soon", "Organic supplies low (12 h and less)", "Organic supplies at a place with crew will run out within half a day (12, 6 and 1 hour warnings).", "Company", NotifyLevel.LOUD),
         Info("power_short", "Power short", "A place gets less power than it needs (first any shortfall, then below 90, 75, 50 and 25%). Rules start around 29 Nov.", "Power", null),
         Info("power_life_short", "Life support short", "A place's life support gets less power than it needs: the crew is at risk.", "Power", NotifyLevel.LOUD),
-        Info("power_fuel", "Power fuel low (72 and 48 h)", "Uranium or helium-3 for the plants at a place runs out in about 3 or 2 days at full burn.", "Power", null),
-        Info("power_fuel_soon", "Power fuel low (24 h and less)", "Plant fuel at a place runs out within a day (24, 12, 4 and 1 hour warnings).", "Power", NotifyLevel.LOUD),
+        Info("power_fuel", "Power fuel low (72, 48 and 24 h)", "Enriched uranium or Helium-3 (H3) for the plants at a place runs out in about 3, 2 or 1 days at full burn.", "Power", null),
+        Info("power_fuel_soon", "Power fuel low (12 h and less)", "Plant fuel at a place runs out within half a day (12, 6 and 1 hour warnings).", "Power", NotifyLevel.LOUD),
+        Info("power_fuel_critical", "Power fuel: 15 minutes left", "Critical: plant fuel (Helium-3 or enriched uranium) at a place runs out in about 15 minutes; the plants will halt. Can break through quiet hours (Settings).", "Power", NotifyLevel.LOUD),
+        Info("driver_will_drain", "Mass driver about to drain a place", "A mass driver's next launch would take mechanical supplies, organic supplies, nuclear fuel or another good the place keeps stocked below its stock target, or take the last of it.", "Industry", NotifyLevel.LOUD),
+        Info("driver_emptied", "Mass driver emptied a place", "A launch left one of those goods at nothing, or below the place's stock target. Says what that does (sites stop, crew ration).", "Industry", NotifyLevel.LOUD),
+        Info("driver_repeat", "Mass driver still launching?", "The same driver sent a similar load to the same place twice, and its standing orders don't explain it (a booking left on). Once per run of launches.", "Industry", null),
+        Info("driver_no_keep", "Mass driver order with Keep 0", "A standing order ships one of those goods with Keep 0, so it can take all of it. Once per order.", "Industry", null),
+        Info("driver_setup", "Mass driver check at the start", "Once, the first time: the driver orders and bookings found that can empty a place.", "Industry", null),
         Info("site_stopped", "Site stopped", "Mines, refineries or factories at a place that make nothing now, with the reason and the evidence (stock, crew). One message per place.", "Industry", null),
         Info("site_slowed", "Site slowed", "Sites running below 90% of full output, with the reason. History only by default.", "Industry", NotifyLevel.NONE),
         Info("my_alert_loud", "My alert (Loud)", "One of your own My alerts rules crossed its line; the rule is set to Loud.", "My alerts", NotifyLevel.LOUD),
@@ -290,14 +303,20 @@ object AlertKinds {
         Info("deal_answer", "Answer to your deal", "The other side accepted or declined a deal you proposed.", "Contracts", null),
         Info("deal_expiring", "Deal offer runs out (6 h)", "An offer to you runs out in about 6 hours.", "Contracts", null),
         Info("deal_expiring_soon", "Deal offer runs out (1 h)", "An offer to you runs out in about an hour.", "Contracts", NotifyLevel.LOUD),
+        Info("ueg_tax_cut_ending", "UEG tax cut ending", "24, 12, 6 and 1 hours before your UEG tax cut agreement runs out. A renewal adds its days, and the warnings start again from the new end.", "Company", null),
+        Info("ueg_tax_cut_ended", "UEG tax cut ended", "Your UEG tax cut agreement ran out and was not renewed: Earth sales pay the full UEG tax again. Says where to renew it.", "Company", null),
+        Info("agreement_ending", "Agreement ending", "24, 12, 6 and 1 hours before another agreement runs out (free passage, a pact, a tariff waiver...). Set it to Silent if you don't renew them.", "Company", null),
+        Info("policy_started", "Earth policy passed", "One of Earth's policies (chosen at the yearly ballot) came into force. Up to 3 are in force; the oldest lapses when another passes.", "Politics", null),
+        Info("policy_ended", "Earth policy lapsed", "One of Earth's policies is no longer in force, with how long it ran.", "Politics", null),
+        Info("agreement_ended", "Agreement ended", "Another agreement (free passage, a pact, a tariff waiver...) ran out and was not renewed.", "Company", null),
         Info("shipbroker_listed", "Ships on the broker", "New ships listed on the ship broker. History only by default.", "Contracts", NotifyLevel.SILENT),
         Info("daily_status", "Daily status", "An optional once-a-day line that says the watcher is working (Settings, Notify, Daily status). History only by default.", "Server", NotifyLevel.SILENT),
         Info("hazard_flare_forecast", "Solar flare forecast", "A solar flare is coming, about 3 hours before it lands: sensors of unshielded craft are blinded, craft can be damaged. The first notice of a flare.", "Hazards", null),
         Info("hazard_forecast", "Other hazard forecast", "A Jupiter radiation storm, micrometeoroid swarm or ring particle storm is forecast, in plain words with the time. A dust storm only when you have Mars outposts.", "Hazards", null),
         Info("hazard_arrived", "Hazard is here", "A forecast hazard has arrived, with how many of your craft are in safe mode for it.", "Hazards", NotifyLevel.SILENT),
         Info("hazard_damage", "Damaged by a hazard", "One of your craft, your station or an outpost was damaged, with the repair deadline in real time.", "Hazards", null),
-        Info("hazard_repair_due", "Repair deadline (72 and 48 h)", "A repair deadline of yours is about 3 or 2 days away.", "Hazards", null),
-        Info("hazard_repair_due_soon", "Repair deadline (24 h and less)", "A repair deadline of yours is within a day (24, 12, 4 and 1 hour warnings): repair it or it is lost.", "Hazards", NotifyLevel.LOUD),
+        Info("hazard_repair_due", "Repair deadline (72, 48 and 24 h)", "A repair deadline of yours is about 3, 2 or 1 days away.", "Hazards", null),
+        Info("hazard_repair_due_soon", "Repair deadline (12 h and less)", "A repair deadline of yours is within half a day (12, 6 and 1 hour warnings): repair it or it is lost.", "Hazards", NotifyLevel.LOUD),
         Info("hazard_damage_ally", "Ally hit by a hazard", "An ally's craft were damaged. History only by default.", "Hazards", NotifyLevel.SILENT),
         Info("debris_field", "Debris field in low Earth orbit", "A new debris field, for example from a failed launch, when you have a presence in low Earth orbit.", "Hazards", null),
         Info("key_lockout", "Game paused your key", "The game says too many bad keys were tried and paused this key for a few minutes.", "Server", NotifyLevel.LOUD),
@@ -305,6 +324,8 @@ object AlertKinds {
         Info("key_section_missing", "Key missing a section", "Your key cannot read a part of the game the app uses, so some alerts will never come. Said once for each part.", "Server", null),
         Info("server_unreachable", "Game server unreachable", "The game isn't answering. One warning, not one per failed read.", "Server", null),
         Info("server_recovered", "Game server back", "The game is answering again.", "Server", null),
+        Info("server_down_long", "Game server down for a while", "The game has not answered for 15 minutes or more (your phone is online). Said once per outage.", "Server", NotifyLevel.GENTLE),
+        Info("server_back_long", "Game server back after a long outage", "The game answers again, with how long it was down.", "Server", NotifyLevel.GENTLE),
         Info(Notifier.CATCH_UP, "While you were away", "One summary when the app was off a while and several things happened.", "Server", NotifyLevel.SILENT),
     )
 

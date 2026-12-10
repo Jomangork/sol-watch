@@ -32,7 +32,7 @@ class D13Test {
     fun crewLinesAppearWhileSuppliesAreOutAndGoWhenTheyAreBack() {
         val r = CrewRisk(MemoryStore())
         r.update(company(20.0, 0.0), names, clock, now)
-        assertEquals("Crew supplies out at Outpost One", r.attentionLines().single().title)
+        assertEquals("Organic supplies out at Outpost One", r.attentionLines().single().title)
         assertTrue(r.attentionLines().single().text.contains("20 crew, 3 jobs"))
         r.update(company(18.0, 0.0), names, clock, now + 60_000)
         assertEquals("Crew leaving Outpost One: 20 down to 18", r.attentionLines().single().title)
@@ -47,7 +47,7 @@ class D13Test {
     @Test
     fun aSuppliesGapIsListedOnlyWhileNothingInTimeCoversIt() {
         val body = company(20.0, 24.0) // 24 game days left = 24 real hours
-        assertEquals("Crew supplies running out at Outpost One", SupplyOutlook.gapLines(body, emptyList(), names, clock, now).single().title)
+        assertEquals("Organic supplies running out at Outpost One", SupplyOutlook.gapLines(body, emptyList(), names, clock, now).single().title)
         val inTime = listOf(Delivery("io/outpost1", 12510.0, 500.0, "pod"))
         assertTrue(SupplyOutlook.gapLines(body, inTime, names, clock, now).isEmpty())
         val tooLate = listOf(Delivery("io/outpost1", 12530.0, 500.0, "pod"))

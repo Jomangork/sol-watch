@@ -84,8 +84,9 @@ class GlanceTest {
     @Test
     fun moneyAndIncomeReadLikeTheGame() {
         assertEquals("\$662M", GlanceText.money(662.0))
-        assertEquals("\$50.15B", GlanceText.money(50150.0))
-        assertEquals("\$84.20B", GlanceText.money(84200.0))
+        assertEquals("\$50B", GlanceText.money(50150.0)) // d36: Home's format
+        assertEquals("\$50.15B", GlanceText.moneyPrecise(50150.0))
+        assertEquals("\$84B", GlanceText.money(84200.0))
         assertEquals("+\$1.10B/day", GlanceText.income(1100.0))
         assertEquals("-\$250M/day", GlanceText.income(-250.0))
     }

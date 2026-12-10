@@ -48,7 +48,7 @@ class IndustrySitesTest {
         assertEquals("site_stopped", a.kind)
         assertEquals(Priority.NORMAL, a.priority)
         assertEquals("Refinery (Aluminium) stopped at Callisto B", a.title)
-        assertEquals("• Out of Anorthite (stock 0.0): refinery (Aluminium)", a.text)
+        assertEquals("Out of Anorthite (stock 0.0).", a.text) // d36: a single site body is just the reason
         assertTrue("not again", w.read(15, listOf(site(1))).isEmpty())
         assertTrue(w.read(20, listOf(site(1))).isEmpty())
     }
@@ -117,7 +117,7 @@ class IndustrySitesTest {
         val shortCrew = mapOf("callisto/b" to (41.6 to 51.0))
         assertTrue(text(shortCrew, 40.0), text(shortCrew, 40.0).contains("not enough crew (41.6 of 51)"))
         val stopped = text(shortCrew, 0.0)
-        assertTrue(stopped, stopped.contains("crew is short (41.6 of 51), but a crew shortage only slows production, so something else is missing too"))
+        assertTrue(stopped, stopped.contains("crew is short (41.6 of 51), and something else is missing too (a short crew only slows a site)"))
         val full = text(mapOf("callisto/b" to (51.0 to 51.0)), 0.0)
         assertTrue(full, full.contains("the game says staffing, but crew is full (51 of 51): possibly a hazard hit or a walkout"))
         assertTrue(text(null, 0.0), text(null, 0.0).contains("the game says staffing (crew not checked)"))

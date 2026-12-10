@@ -101,11 +101,10 @@ class IgnoreTest {
     }
 
     @Test
-    fun theEarthAndMoonRuleCanBeSwitchedOffAndThenEarthSpaceAlertsLikeAnyOtherPlace() {
+    fun theOldEarthAndMoonSwitchIsNoLongerReadTheGameRulesDecide() {
+        // d25: before fighting opens near Earth (fallback day 12639.95; the clock is at 12100) Earth space is quiet, switch on or off
         assertTrue(CombatWatcher().update(fleets(1, 51, "LEO"), ctx(IgnoreSettings()), clock, now).isEmpty())
-        val a = CombatWatcher().update(fleets(1, 51, "LEO"), ctx(IgnoreSettings(earthMoon = false)), clock, now)
-        assertEquals(1, a.size)
-        assertFalse("no 'marked hostile' note: it is simply a normal alert", a[0].text.contains("marked hostile"))
+        assertTrue(CombatWatcher().update(fleets(1, 51, "LEO"), ctx(IgnoreSettings(earthMoon = false)), clock, now).isEmpty())
     }
 
     @Test

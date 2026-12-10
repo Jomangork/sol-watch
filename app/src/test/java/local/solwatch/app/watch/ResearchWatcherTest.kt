@@ -19,13 +19,13 @@ class ResearchWatcherTest {
     private fun ResearchWatcher.tk(nowMs: Long) = tick(nowMs, names, clock)
 
     /** A watcher that has already seen "Alpha is running, done at day 12010" at day 12001. */
-    private fun seededWithAlpha(): ResearchWatcher = ResearchWatcher().also {
+    private fun seededWithAlpha(): ResearchWatcher = ResearchWatcher(warnMs = 300_000).also {
         it.upd(snap(emptySet(), job("a", 12_000.0, 12_010.0)), emptyList(), at(12_001.0))
     }
 
     @Test
     fun theFirstUpdateOnlyRecordsABaselineAndSendsNothing() {
-        val w = ResearchWatcher()
+        val w = ResearchWatcher(warnMs = 300_000)
         val alerts = w.upd(snap(setOf("x", "y"), job("a", 12_000.0, 12_010.0)), listOf(queued(1, "b")), at(12_001.0))
         assertTrue(alerts.isEmpty())
         assertEquals("the 5-minute warning is scheduled", at(12_010.0) - 300_000, w.nextDueMs())
@@ -218,7 +218,7 @@ class ResearchWatcherTest {
 
     @Test
     fun severalTechsFinishingTogetherGiveOneAlertNotAFlood() {
-        val w = ResearchWatcher().also { it.upd(snap(emptySet(), job("c", 12_000.0, 12_010.0)), emptyList(), at(12_001.0)) }
+        val w = ResearchWatcher(warnMs = 300_000).also { it.upd(snap(emptySet(), job("c", 12_000.0, 12_010.0)), emptyList(), at(12_001.0)) }
         val alerts = w.upd(snap(setOf("a", "b"), job("c", 12_005.0, 12_030.0)), emptyList(), at(12_005.0))
         assertEquals(listOf("research_finished"), alerts.map { it.kind })
         assertEquals("2 research projects finished", alerts[0].title)
@@ -239,7 +239,7 @@ class ResearchWatcherTest {
 
     @Test
     fun missingDaysDoNotCrashOrBreakTheSavedState() {
-        val w = ResearchWatcher()
+        val w = ResearchWatcher(warnMs = 300_000)
         w.upd(snap(emptySet(), ResearchJob("a", Double.NaN, Double.NaN, "")), listOf(QueuedTech(1, "b", Double.NaN, null)), at(12_000.0))
         assertNull("no warning without a completion day", w.nextDueMs())
         val back = ResearchWatcher.restore(w.snapshotJson())

@@ -52,6 +52,25 @@ fun glanceLines(json: String?, nowDay: Double?): List<String> {
     return lines
 }
 
+/**
+ * True when break-ins have nothing left to give: every file held, every Cameron file known, and no lockout still running.
+ * Home then hides the Break-ins card (tries left alone are not worth a card). Unknown totals count as not done.
+ */
+fun breakInsDone(json: String?, nowDay: Double?): Boolean {
+    val o = runCatching { JSONObject(json ?: return false) }.getOrNull() ?: return false
+    if (!o.has("files") || !o.has("total") || o.isNull("total")) return false
+    if (o.optInt("files") < o.optInt("total")) return false
+    val miss = o.optJSONArray("cameronMissing") ?: return false
+    if (miss.length() > 0) return false
+    val locks = o.optJSONArray("lockouts")
+    if (locks != null) for (i in 0 until locks.length()) {
+        val day = locks.optJSONObject(i)?.optDouble("untilDay", Double.NaN) ?: continue
+        if (day.isNaN()) continue
+        if (nowDay == null || day > nowDay) return false
+    }
+    return true
+}
+
 @Composable
 fun GlanceD7Card(entries: List<CalendarEntry>, nowMs: Long, version: Any?) {
     val context = LocalContext.current

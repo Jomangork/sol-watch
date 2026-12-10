@@ -114,13 +114,13 @@ object PillarCheck {
             val fl = flows?.optJSONArray("sites")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty().filter { it.optString("placeId") == place }
             val netFuel = if (flows == null) null else fl.filter { it.optString("goodId") == "nuclear_fuel" }.sumOf { it.optDouble("outputPerDay", 0.0) } -
                 0.01 * fissionLevels - fl.sumOf { it.optJSONObject("inputsPerDay")?.optDouble("nuclear_fuel", 0.0) ?: 0.0 }
-            if (netFuel != null && netFuel >= -1e-9) fuelNote = "Fission fuel is made here faster than it is used (net ${String.format(Locale.ROOT, "%+.2f", netFuel)} t a game day)."
-            else { fuelDays = if (netFuel != null) qty("nuclear_fuel") / -netFuel / scale else d; fuelNote = "Fission fuel lasts about ${days(fuelDays)}" + (if (netFuel != null) " counting what is made here." else " (0.01 t a level a game day, from the notes).") }
+            if (netFuel != null && netFuel >= -1e-9) fuelNote = "Enriched uranium is made here faster than it is used (net ${String.format(Locale.ROOT, "%+.2f", netFuel)} t a game day)."
+            else { fuelDays = if (netFuel != null) qty("nuclear_fuel") / -netFuel / scale else d; fuelNote = "Enriched uranium lasts about ${days(fuelDays)}" + (if (netFuel != null) " counting what is made here." else " (0.01 t a level a game day, from the notes).") }
         }
         if (fusionLevels > 0) {
             val d = qty("he3", "helium_3") / (0.05 * fusionLevels) / scale
             fuelDays = if (fuelDays == null) d else minOf(fuelDays, d)
-            fuelNote += (if (fuelNote.isEmpty()) "" else " ") + "Fusion fuel lasts about ${days(d)}."
+            fuelNote += (if (fuelNote.isEmpty()) "" else " ") + "Helium-3 lasts about ${days(d)}."
         }
         // fuel counts as made here when a site at the place makes it (fission fuel, helium-3); solar and batteries need none
         val siteRows = industry.optJSONObject("industry")?.optJSONArray("sites")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()

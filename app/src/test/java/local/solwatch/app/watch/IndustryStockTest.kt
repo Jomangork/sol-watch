@@ -54,8 +54,8 @@ class IndustryStockTest {
         assertTrue("same mark never repeats", w.read(12_100.2, listOf(line(69.0))).isEmpty())
         assertEquals(Priority.NORMAL, w.read(12_100.3, listOf(line(47.0))).single().priority)
         val a24 = w.read(12_100.4, listOf(line(23.0))).single()
-        assertEquals("stock_running_out_soon", a24.kind)
-        assertEquals(Priority.URGENT, a24.priority)
+        assertEquals("stock_running_out", a24.kind) // d37: 24 h is still Gentle
+        assertEquals(Priority.NORMAL, a24.priority)
         assertEquals(Priority.URGENT, w.read(12_100.5, listOf(line(11.0))).single().priority)
         assertEquals(Priority.URGENT, w.read(12_100.6, listOf(line(3.5))).single().priority)
         val last = w.read(12_100.7, listOf(line(0.8))).single()
@@ -67,7 +67,7 @@ class IndustryStockTest {
         val w = StockWatcher()
         w.read(12_100.0, listOf(line(100.0)))
         val a = w.read(12_100.1, listOf(line(3.0))).single()
-        assertTrue(a.text, a.text.contains("4 h warning"))
+        assertTrue(a.text, a.text.contains("6 h warning"))
     }
 
     @Test

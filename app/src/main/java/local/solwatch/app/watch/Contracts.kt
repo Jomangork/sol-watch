@@ -122,7 +122,12 @@ data class ContractFilter(
 }
 
 object GameText {
-    fun money(m: Double): String = "$" + String.format(Locale.ROOT, "%,.1f", m) + "M"
+    /** d36: money in millions as on Home ("$123B", "$1.23B", "$153M"); under $10M keeps one decimal ("$2.5M") so small rewards are not rounded away. */
+    fun money(m: Double): String = when {
+        m < 0 -> "-" + money(-m)
+        m < 10.0 -> "$" + String.format(Locale.ROOT, "%.1f", m) + "M"
+        else -> MoneyText.rate(m)
+    }
     fun reward(money: Double, rp: Double): String =
         money(money) + if (rp > 0) " + ${String.format(Locale.ROOT, "%,.0f", rp)} RP" else ""
     fun tidy(id: String): String = id.replace('_', ' ').replace('/', ' ').trim().replaceFirstChar { it.uppercase() }

@@ -44,6 +44,13 @@ class SqliteStore(context: Context, name: String = "solwatch.db") :
 
     override fun recentAlerts(limit: Int): List<StoredAlert> = search(HistoryFilter(), limit)
 
+    override fun alertByKey(key: String): StoredAlert? {
+        readableDatabase.rawQuery(
+            "SELECT id, key, kind, priority, title, text, game_day, real_ms, source, topic, saved_ms FROM alerts WHERE key = ? LIMIT 1",
+            arrayOf(key),
+        ).use { c -> return if (c.moveToFirst()) alertFromRow(c) else null }
+    }
+
     override fun countAlerts(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM alerts", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
     private fun alertFromRow(c: android.database.Cursor): StoredAlert {

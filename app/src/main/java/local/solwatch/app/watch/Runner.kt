@@ -53,6 +53,13 @@ class Runner(
 ) {
     private var downBlamedOnPhone = false
 
+    /** A long game-server outage, told once (and its end). Kept across restarts. */
+    /** d43: the long "back" alert went out for this outage, so the old short "server_recovered" is skipped. */
+    private var longBackTold = false
+    private val serverOutage: ServerOutage = store?.let { st ->
+        runCatching { st.loadState(ServerOutage.STATE)?.let { ServerOutage.restore(it) } }.getOrNull()
+    } ?: ServerOutage()
+
     /** When the current run of failed reads began, and when a read last worked (wall clock, Unix ms). */
     private var failingSinceMs: Long? = null
     private var lastGoodMs: Long? = null
@@ -139,6 +146,8 @@ class Runner(
             job2 = snapshot?.job2, tech2Name = snapshot?.job2?.let { nameOf(it.techId) }, slot2 = research2Watch.slotSeen,
             breakIns = snapshot?.breakIns, nextTryDay = breakInWatch.nextTryDay, attention = attention.lines().map { it.title },
             offline = problem ?: provisionalProblem(),
+            queue = ResearchQueueEstimate.build(queue.orEmpty(), listOf(snapshot?.job, snapshot?.job2), tn, clock?.timeScale),
+            scoreBase = ScoreDay.base(scoreState, wallMs()),
         ) { id -> placeNames[id] ?: GlanceText.tidy(id) }
     }
 
@@ -249,6 +258,7 @@ class Runner(
             saveIfChanged(st, STATE_STORAGE, storage.snapshotJson())
             saveIfChanged(st, STATE_STOCK, stockRun.snapshotJson())
             saveIfChanged(st, STATE_SITES, siteRun.snapshotJson())
+            saveIfChanged(st, STATE_DRIVERS, driverWatch.snapshotJson())
             saveIfChanged(st, STATE_CONSTRUCTION, construction.snapshotJson())
             saveIfChanged(st, STATE_COMPANY, companyWatch.snapshotJson())
             saveIfChanged(st, STATE_POWER, powerWatch.snapshotJson())
@@ -266,6 +276,9 @@ class Runner(
             saveIfChanged(st, STATE_FLIGHTS, fleetFlights.snapshotJson())
             saveIfChanged(st, STATE_ELEVATOR, elevatorCargo.snapshotJson())
             saveIfChanged(st, STATE_DEALS, dealsWatch.snapshotJson())
+            saveIfChanged(st, STATE_AGREEMENTS, agreementWatch.snapshotJson())
+            saveIfChanged(st, STATE_POLICIES, policyWatch.snapshotJson())
+            saveIfChanged(st, ServerOutage.STATE, serverOutage.snapshotJson())
             saveIfChanged(st, STATE_MYALERTS, myEngine.snapshotJson())
             saveIfChanged(st, STATE_SECTIONS, JSONObject().also { o -> missingSections.forEach { (k, v) -> o.put(k, v) } }.toString())
             val cd = countdown.snapshotJson()
@@ -312,6 +325,7 @@ class Runner(
             return badData(Check.RESEARCH)
         }
         snapshot = snap
+        runCatching { ScoreParts.fromResearch(bodyOf(result), programIds) }.getOrNull()?.takeIf { programIds.isNotEmpty() }?.let { notePart(it) }
         alerts += research2Watch.update(snap.job2, names ?: TechNames(), clock, wallMs())
         alerts += breakInWatch.update(snap.breakIns, clock, wallMs())
         saveGlance()
@@ -328,7 +342,49 @@ class Runner(
         meInfo = info
         myId = info.id
         myIdAt = time.nowMs()
+        info.score?.let { sc ->
+            val next = ScoreDay.next(scoreState, sc, wallMs())
+            if (next != scoreState) {
+                scoreState = next
+                runCatching { store?.saveState(ScoreDay.STATE, next) }
+            }
+        }
         scheduler.done(Check.ME, time.nowMs())
+    }
+
+    private var scoreState: String? = runCatching { store?.loadState(ScoreDay.STATE) }.getOrNull()
+
+    /** d43: today's operation-level and active-craft counts, for the score breakdown on Home. */
+    private var scoreCounts: String? = runCatching { store?.loadState(ScoreBreakdown.STATE) }.getOrNull()
+    /** d45: every part of the score, counted from reads the app already makes (see [ScoreParts]). */
+    private var scoreParts: String? = runCatching { store?.loadState(ScoreParts.STATE) }.getOrNull()
+    private var programIds: Set<String> = emptySet()
+    private var bodyScores: Map<String, BodyScore> = emptyMap()
+    private var bodyScoresAt = Long.MIN_VALUE
+    private fun notePart(updates: Map<String, Number>?) {
+        if (updates.isNullOrEmpty()) return
+        val next = ScoreParts.merge(scoreParts, updates)
+        if (next != scoreParts) {
+            scoreParts = next
+            runCatching { store?.saveState(ScoreParts.STATE, next) }
+        }
+    }
+
+    /** The worlds' type and science (for surveys and firsts): read now and then, tried again soon after a failure. */
+    private fun ensureBodyScores(owner: Check) {
+        if (bodyScores.isNotEmpty() && !stale(bodyScoresAt, NAMES_REFRESH_MS)) return
+        if (!stale(bodyScoresAt, RETRY_CONTEXT_MS) && bodyScores.isEmpty()) return
+        bodyScoresAt = time.nowMs() - NAMES_REFRESH_MS + RETRY_CONTEXT_MS
+        val r = read("/reference/bodies", owner, optional = true) ?: return
+        runCatching { ScoreParts.bodies(bodyOf(r)) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { bodyScores = it; bodyScoresAt = time.nowMs() }
+    }
+
+    private fun noteScoreCounts(op: Int? = null, craft: Int? = null) {
+        val next = ScoreBreakdown.next(scoreCounts, wallMs(), op, craft)
+        if (next != scoreCounts) {
+            scoreCounts = next
+            runCatching { store?.saveState(ScoreBreakdown.STATE, next) }
+        }
     }
 
     private fun doCompany() {
@@ -337,9 +393,8 @@ class Runner(
         if (queueStep != stepNo && !refreshQueue(Check.COMPANY)) return // already read this step: don't download it twice
         feedWatcher()
         scheduler.done(Check.COMPANY, time.nowMs())
-        // a due-time read just after the next construction finishes, so the ordinary read can stay slow (the yard pattern)
+        // d36: no extra read at a construction's ready time: finishes are collected by this ordinary read and go out as one group
         scheduler.clearTimer(Check.COMPANY)
-        construction.nextDueMs(wallMs(), clock)?.let { scheduler.setTimer(Check.COMPANY, time.nowMs() + (it - wallMs())) }
     }
 
     /** `/defense` (about 4 KiB, 304 when unchanged): hazard forecasts, damage to us, debris in low Earth orbit. A timer reads it again when a forecast lands or a repair mark is due. */
@@ -357,6 +412,8 @@ class Runner(
             myId, allyIds, ourPlaces ?: emptySet(), missionNamesNow, snapshot?.known ?: emptySet(), safeModeNow, placeNames,
             allyIds.associateWith { companyNames[it] ?: "An ally" },
         )
+        defenseIncidents = state.incidents
+        defenseHits = state.outpostHits(myId)
         alerts += hazards.update(state, ctx, clock, wallMs())
         hazardsKnown = true
         scheduler.done(Check.DEFENSE, time.nowMs())
@@ -397,11 +454,18 @@ class Runner(
             if (it.uegTier != null) uegTierNow = it.uegTier
             saveGlance()
         }
+        runCatching { Dash.json(bodyOf(result), wallMs(), myId, clock)?.let { store?.saveState(Dash.STATE, it) } }
         runCatching { HalcyonParse.parse(bodyOf(result)) }.getOrNull()?.let { alerts += halcyonWatch.update(it, clock, wallMs()) }
         alerts += dealsWatch.update(state, placeNames, goods?.mapValues { it.value.name } ?: emptyMap(), clock, wallMs()) { good, place -> stockQtyNow["$place|$good"] }
+        // d31: the UEG tax cut agreement (its end for Home, and the two alerts when it runs out)
+        alerts += agreementWatch.update(runCatching { Agreements.parse(bodyOf(result)) }.getOrDefault(emptyList()), clock, wallMs())
+        runCatching { store?.saveState(TaxDeal.STATE, TaxDeal.json(agreementWatch.taxEndMs)) }
+        // d32: Earth's policies, how long each ran (Global events) and when one passes or lapses
+        alerts += runCatching { policyWatch.update(bodyOf(result), clock, wallMs()) }.getOrDefault(emptyList())
         scheduler.done(Check.FACTIONS, time.nowMs())
         scheduler.clearTimer(Check.FACTIONS)
-        dealsWatch.nextDueMs(state, clock)?.let { scheduler.setTimer(Check.FACTIONS, time.nowMs() + (it - wallMs())) }
+        listOfNotNull(dealsWatch.nextDueMs(state, clock), agreementWatch.nextDueMs(wallMs())).minOrNull()
+            ?.let { scheduler.setTimer(Check.FACTIONS, time.nowMs() + (it - wallMs())) }
     }
 
     /** `/reference` (about 1.5 KiB, 304 when unchanged): a changed rules version means a new game version; places and goods are then read again. */
@@ -422,6 +486,8 @@ class Runner(
         if (!ensureMe(Check.RECORDS)) return
         ensureCompanyNames(Check.RECORDS)
         val result = read("/records", Check.RECORDS, optional = true) ?: return
+        ensureBodyScores(Check.RECORDS)
+        myId?.let { id -> runCatching { ScoreParts.firsts(bodyOf(result), id, bodyScores) }.getOrNull()?.let { notePart(mapOf("firstBig" to it.first, "firstSmall" to it.second)) } }
         val rows = try {
             RecordsParse.badges(bodyOf(result))
         } catch (e: JSONException) {
@@ -468,7 +534,7 @@ class Runner(
     private fun updateCalendar() {
         val c = clock ?: return
         val now = wallMs()
-        val built = Calendar.build(c, now, companyDates, snapshot?.job, names ?: TechNames(), yard.items(), unitNames, placeNames, powerRulesDay, hazards.repairsDue(), ballotNow, research2 = snapshot?.job2, own = ownDates.all(), breakIns = snapshot?.breakIns, nextBreakInTry = breakInWatch.nextTryDay)
+        val built = Calendar.build(c, now, companyDates, snapshot?.job, names ?: TechNames(), yard.items(), unitNames, placeNames, powerRulesDay, hazards.repairsDue(), ballotNow, research2 = snapshot?.job2, own = ownDates.all(), breakIns = snapshot?.breakIns, nextBreakInTry = breakInWatch.nextTryDay, standingReset = true)
         val refreshed = HashSet<CalendarSource>().apply {
             add(CalendarSource.RULES)
             add(CalendarSource.OWN)
@@ -542,10 +608,12 @@ class Runner(
     val storage: StorageWatcher = restoreOr(STATE_STORAGE, { StorageWatcher.restore(it) }) { StorageWatcher() }
     val stockRun: StockWatcher = restoreOr(STATE_STOCK, { StockWatcher.restore(it) }) { StockWatcher() }
     val siteRun: SiteWatcher = restoreOr(STATE_SITES, { SiteWatcher.restore(it) }) { SiteWatcher() }
+    val driverWatch: DriverWatcher = restoreOr(STATE_DRIVERS, { DriverWatcher.restore(it) }) { DriverWatcher() }
     val construction: ConstructionWatcher = restoreOr(STATE_CONSTRUCTION, { ConstructionWatcher.restore(it) }) { ConstructionWatcher() }
     val companyWatch: CompanyWatcher = restoreOr(STATE_COMPANY, { CompanyWatcher.restore(it) }) { CompanyWatcher() }.also { it.supplyAlerts = false }
     val powerWatch: PowerWatcher = restoreOr(STATE_POWER, { PowerWatcher.restore(it) }) { PowerWatcher() }
-    val fleetFlights: TripWatcher = restoreOr(STATE_FLIGHTS, { TripWatcher.restore(it, true) }) { TripWatcher(true) }
+    // d32 ladder: our fleet lands in 15 minutes (was 30)
+    val fleetFlights: TripWatcher = restoreOr(STATE_FLIGHTS, { TripWatcher.restore(it, true, 15) }) { TripWatcher(true, 15) }
     val elevatorCargo: TripWatcher = restoreOr(STATE_ELEVATOR, { TripWatcher.restore(it, false) }) { TripWatcher(false) }
     val gameVersion: GameVersionWatcher = restoreOr(STATE_GAMEVERSION, { GameVersionWatcher.restore(it) }) { GameVersionWatcher() }
     val newPlaces: NewPlacesWatcher = restoreOr(STATE_NEWPLACES, { NewPlacesWatcher.restore(it) }) { NewPlacesWatcher() }
@@ -559,6 +627,8 @@ class Runner(
     private var ballotNow: BallotState? = null
     val contractsWatch: ContractWatcher = restoreOr(STATE_CONTRACTS, { ContractWatcher.restore(it) }) { ContractWatcher() }
     val dealsWatch: DealWatcher = restoreOr(STATE_DEALS, { DealWatcher.restore(it) }) { DealWatcher() }
+    val policyWatch: PolicyWatcher = restoreOr(STATE_POLICIES, { PolicyWatcher.restore(it) }) { PolicyWatcher() }
+    val agreementWatch: AgreementWatcher = restoreOr(STATE_AGREEMENTS, { AgreementWatcher.restore(it) }) { AgreementWatcher() }
     /** What the user wants on the contract board digest (Settings, Notify, Contracts). */
     @Volatile var contractFilter: ContractFilter = ContractFilter()
     val hazards: HazardWatcher = restoreOr(STATE_HAZARDS, { HazardWatcher.restore(it) }) { HazardWatcher() }
@@ -579,6 +649,10 @@ class Runner(
     private var powerRulesDay: Double? = null
     /** Crew per place as of the last `/company` read (null until one was made; the sites alerts then say "crew not checked"). */
     private var crew: Map<String, Pair<Double, Double>>? = null
+    /** d36: hazard incidents from the last `/defense` read (the sites alert uses the active ones, e.g. a Mars dust storm). */
+    private var defenseIncidents: List<HazardIncident> = emptyList()
+    /** d43: our outposts waiting after a hazard hit (the sites alert names the hit). */
+    private var defenseHits: List<OutpostHit> = emptyList()
 
     /**
      * Industry. For now: storage filling up, from `/industry` (about 60 KiB a read, never answers 304, so the interval
@@ -600,14 +674,22 @@ class Runner(
         } catch (e: JSONException) {
             return badData(Check.INDUSTRY)
         }
+        // d31: the live sales, UEG sales tax and upkeep rates, for Home's Money lines (same read)
+        runCatching { MoneyRates.json(bodyOf(result), wallMs())?.let { store?.saveState(MoneyRates.STATE, it) } }
         alerts += storage.update(rooms, placeNames, clock, wallMs(), known.mapValues { it.value.name })
         industryDeliveries = SupplyDeliveries.fromIndustry(bodyOf(result))
         industryDeliveriesSeen = true
+        runCatching { ScoreBreakdown.opLevels(bodyOf(result)) }.getOrNull()?.let { noteScoreCounts(op = it); notePart(mapOf("op" to it)) }
+        runCatching { ScoreParts.modules(bodyOf(result)) }.getOrNull()?.let { notePart(mapOf("module" to it)) }
         standingCarriers = SupplyDeliveries.standingCarriers(bodyOf(result))
         runCatching { IndustryParse.stock(bodyOf(result)) }.getOrNull()?.let { lines ->
             stockHoursNow = MyValuesParse.stockHours(lines, clock)
             stockPlacesNow = lines.groupBy({ it.goodId }, { it.placeId }).mapValues { it.value.distinct() }
             stockQtyNow = lines.associate { "${it.placeId}|${it.goodId}" to it.qty }
+            // d35: mass drivers (launches nobody ordered, Keep 0 on upkeep, a launch about to drain a place)
+            runCatching { DriverData.parse(bodyOf(result)) }.getOrNull()?.let { dd ->
+                alerts += driverWatch.update(dd, stockQtyNow, crew, known.mapValues { it.value.name }, placeNames, clock, wallMs())
+            }
         }
         runCatching { PowerState.parse(bodyOf(result)) }.getOrNull()?.let { ps ->
             ps.rulesDay?.let { powerRulesDay = it }
@@ -640,7 +722,7 @@ class Runner(
         val sites = runCatching { SitesParse.sites(bodyOf(flowsResult)) }.getOrNull() ?: return
         val keeps = runCatching { IndustryParse.keepLimits(bodyOf(result)) }.getOrNull() ?: emptyMap()
         val qty = stock.associate { "${it.placeId}|${it.goodId}" to it.qty }
-        alerts += siteRun.update(sites, keeps, qty, crew, known.mapValues { it.value.name }, placeNames, clock, wallMs()).map { a ->
+        alerts += siteRun.update(sites, keeps, qty, crew, known.mapValues { it.value.name }, placeNames, clock, wallMs(), defenseIncidents, defenseHits).map { a ->
             // a stop at a place whose crews walked off the job (Solar News, Clear Sky): say so instead of leaving a puzzling crew reason
             val note = if (a.kind == "site_stopped") newsWatch.walkOffNote(a.title, wallMs()) else null
             if (note == null) a else a.copy(text = a.text + "\n" + note)
@@ -670,6 +752,8 @@ class Runner(
     private var myIdAt = Long.MIN_VALUE
     private var allyIds: Set<Long> = emptySet()
     private var marked = false
+    private var allyMarks: Map<Long, String> = emptyMap() // our alliance's Rival / Friendly / Ally marks (d25)
+    private var branded = false // we are on the UEG's terrorist list (d25)
     private var allianceAt = Long.MIN_VALUE
     private var unitRoles: Map<String, String>? = null
     private var unitNames: Map<String, String> = emptyMap()
@@ -725,6 +809,9 @@ class Runner(
         }
         runCatching { ShapeNote.of(bodyOf(result), listOf("stranded", "standingLaunches")) }.getOrNull()?.let { seenShapesMap = it }
         lastCraft = data.missions
+        ScoreBreakdown.activeCraft(data.missions, myId)?.let { noteScoreCounts(craft = it); notePart(mapOf("craft" to it)) }
+        ensureBodyScores(Check.CRAFT)
+        runCatching { ScoreParts.survey(bodyOf(result), bodyScores) }.getOrNull()?.let { notePart(it) }
         safeModeNow = data.safeMode
         missionNamesNow = data.missions.associate { it.id to it.name }
         alerts += craft.update(data, myId, clock, wallMs())
@@ -767,6 +854,7 @@ class Runner(
             return badData(Check.FLEETS)
         }
         lastFleetsBody = body
+        myId?.let { id -> runCatching { ScoreParts.ships(body, id) }.getOrNull()?.let { notePart(mapOf("ship" to it)) } }
         val firstNew = alerts.size
         navyId = parsed.second
         navyLearned = true
@@ -816,6 +904,7 @@ class Runner(
         return CombatContext(
             me, friends, places, roles.filterValues { it == "combat" || it == "capital" }.keys, unitNames, placeNames,
             placeBodies ?: emptyMap(), HashMap(companyNames), marked, ignore,
+            marks = allyMarks, branded = branded, earthFightDay = companyDates?.earthFightDay,
         )
     }
 
@@ -867,8 +956,10 @@ class Runner(
         if (!stale(allianceAt, HALF_HOUR_MS)) return
         allianceAt = time.nowMs() - HALF_HOUR_MS + RETRY_CONTEXT_MS // on failure, try again soon
         val r = read("/alliance", owner) ?: return
+        runCatching { Seizure.alerts(bodyOf(r), { id -> placeNames[id] ?: GameText.tidy(id) }, clock, wallMs()) }.getOrNull()?.let { alerts += it }
         runCatching { CombatParse.alliance(bodyOf(r)) }.getOrNull()?.let {
             allyIds = it.memberIds
+            allyMarks = it.marks
             companyNames.putAll(it.names)
             if (it.name.isNotEmpty()) onAllianceName(it.name)
             allianceAt = time.nowMs()
@@ -887,6 +978,14 @@ class Runner(
         runCatching { CombatParse.markedHostile(bodyOf(r)) }.getOrNull()?.let {
             marked = it
             marksAt = time.nowMs()
+        }
+        // d25: branded terrorists are fair game for the UEG Navy and in Earth and Moon space; read with the marks, half-hourly
+        val me = myId ?: return
+        read("/ueg", owner, optional = true)?.let { u ->
+            val body = bodyOf(u)
+            runCatching { CombatParse.branded(body, me) }.getOrNull()?.let { branded = it }
+            // d30: UEG projects under construction, for Home (same read, no extra traffic)
+            runCatching { UegProjects.json(body, me)?.let { store?.saveState(UegProjects.STATE, it) } }
         }
     }
 
@@ -935,7 +1034,9 @@ class Runner(
             queue = Parsers.researchQueue(body)
             ourPlaces = runCatching { CombatParse.ourPlaces(body) }.getOrNull() ?: ourPlaces
             ourPlacesAt = time.nowMs()
+            runCatching { ScoreParts.fromCompany(body) }.getOrNull()?.let { notePart(it) }
             companyDates = runCatching { CompanyDates.parse(body) }.getOrNull()
+            runCatching { store?.saveState(Dash.EVENTS_STATE, Dash.eventsJson(companyDates?.earthFightDay, clock)) }
             crew = runCatching { CrewParse.byPlace(body) }.getOrNull() ?: crew
             supplyHoursNow = runCatching { MyValuesParse.supplies(body, clock) }.getOrNull() ?: supplyHoursNow
             companyDates?.let { alerts += construction.update(it.workBills, clock, wallMs()) } // any fresh read of the company counts
@@ -981,6 +1082,7 @@ class Runner(
         val result = read("/reference/techs", owner) ?: return
         try {
             names = Parsers.techNames(bodyOf(result))
+            programIds = runCatching { ScoreParts.programIds(bodyOf(result)) }.getOrDefault(emptySet())
             namesAt = now
         } catch (e: JSONException) {
             // keep the fallback
@@ -998,6 +1100,15 @@ class Runner(
             else -> Unit
         }
         val event = outage.record(result)
+        val stampOf = { ms: Long -> runCatching { local.solwatch.app.ui.TimeText.stamp(ms) }.getOrDefault(ms.toString()) }
+        when (result) {
+            is ApiResult.Ok, is ApiResult.NotModified -> serverOutage.worked(wallMs(), stampOf)
+            is ApiResult.NetworkError, is ApiResult.ServerError -> serverOutage.failed(wallMs(), phoneOffline(), stampOf)
+            else -> null
+        }?.let {
+            if (it.kind == "server_back_long") longBackTold = true
+            alerts += outageAlert(it.kind, it.title, it.text)
+        }
         when (event) {
             OutageTracker.Event.WENT_DOWN ->
                 if (phoneOffline()) blameThePhone()
@@ -1015,6 +1126,7 @@ class Runner(
                 }
                 downBlamedOnPhone -> {
                     downBlamedOnPhone = false
+                    longBackTold = false
                     problem = null
                     connectionNote(wallMs(), "connection: reads working again (after the phone was offline)")
                     alerts += outageAlert("phone_online", "Phone back online", "Reads to the game work again.", Priority.LOW)
@@ -1022,7 +1134,9 @@ class Runner(
                 else -> {
                     problem = null
                     connectionNote(wallMs(), "connection: game server answering again")
-                    alerts += outageAlert("server_recovered", "Server reachable again", "The game server is answering again.")
+                    // d43: after a long outage the "Game server back, down X" alert already said it; the short pair stays for short outages.
+                    if (!longBackTold) alerts += outageAlert("server_recovered", "Server reachable again", "The game server is answering again.")
+                    longBackTold = false
                 }
             }
             OutageTracker.Event.NONE -> Unit
@@ -1179,6 +1293,7 @@ class Runner(
         const val STATE_STORAGE = "storage"
         const val STATE_STOCK = "stockrun"
         const val STATE_SITES = "sites"
+        const val STATE_DRIVERS = "drivers"
         const val STATE_CONSTRUCTION = "construction"
         const val STATE_COMPANY = "company_watch"
         const val STATE_SECTIONS = "missing_sections"
@@ -1197,6 +1312,8 @@ class Runner(
         const val STATE_FLIGHTS = "fleet_flights"
         const val STATE_ELEVATOR = "elevator_cargo"
         const val STATE_DEALS = "deal_watch"
+        const val STATE_AGREEMENTS = "agreement_watch"
+        const val STATE_POLICIES = "policy_watch"
         const val STATE_MYALERTS = "my_alerts_state"
         const val META_EVERY_MS = 30_000L
         val HANDLED = setOf(Check.ME, Check.RESEARCH, Check.COMPANY, Check.CALENDAR, Check.CHAT, Check.FLEETS_MAP, Check.FLEETS, Check.CRAFT, Check.INDUSTRY, Check.DEFENSE, Check.CONTRACTS, Check.FACTIONS, Check.ACCOUNT, Check.RULES, Check.RECORDS, Check.NEWS)

@@ -71,7 +71,7 @@ class HazardsTest {
         val a = HazardWatcher().update(dust, ctx(places = setOf("mars/d")), clock, at(12_000.0)).single()
         assertTrue(a.text, a.text.contains("not dust-sealed make less: Mars D."))
         val sealed = HazardWatcher().update(dust, ctx(places = setOf("mars/d"), techs = setOf("dust_sealing")), clock, at(12_000.0)).single()
-        assertTrue(sealed.text, sealed.text.contains("dust-sealed, so they keep their output"))
+        assertTrue(sealed.text, sealed.text.contains("We know dust sealing") && !sealed.text.contains("are dust-sealed"))
     }
 
     @Test
@@ -119,12 +119,14 @@ class HazardsTest {
         assertEquals("hazard_repair_due", a.kind)
         assertTrue(a.text, a.text.contains("Repair it or it is lost."))
         assertTrue("same mark, once", look(12_031.0).isEmpty())
-        val soon = look(12_078.0).single() // 22 h left: crossed the 24 h mark
+        val early = look(12_078.0).single() // 22 h left: crossed the 24 h mark, still Gentle (d37)
+        assertEquals("hazard_repair_due", early.kind)
+        val soon = look(12_090.0).single() // 10 h left: crossed the 12 h mark
         assertEquals("hazard_repair_due_soon", soon.kind)
         assertEquals(Priority.URGENT, soon.priority)
         assertEquals(NotifyLevel.LOUD, AlertKinds.defaultLevel("hazard_repair_due_soon"))
         // repaired: it leaves the list and the countdown stops
-        assertTrue(w.update(state(), ctx(), clock, at(12_090.0)).isEmpty())
+        assertTrue(w.update(state(), ctx(), clock, at(12_092.0)).isEmpty())
         assertTrue(w.repairsDue().isEmpty())
     }
 

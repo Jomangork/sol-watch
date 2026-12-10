@@ -38,7 +38,7 @@ class CalendarRunnerTest {
         val back = Runner(s.rig.api, s.rig.time, { s.rig.time.now }, st)
         s.advance(60_000)
         assertTrue("a restart does not repeat it", kinds(back.step(set)).isEmpty())
-        s.advance(25 * hour) // about 47 h left
+        s.advance(49 * hour) // about 23 h left: the next mark is 24 h since d32 (was 48 h)
         assertEquals("the next mark still comes", 1, kinds(back.step(set)).size)
     }
 

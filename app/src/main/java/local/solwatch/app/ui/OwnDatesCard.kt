@@ -47,7 +47,7 @@ fun AddOwnDateDialog(entries: List<CalendarEntry>, nowMs: Long, onClose: (added:
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     "Type what it is and the game date it ends, like 2034-04-09 (or 2034-04-09 18:30 for a game time of day). One game day is one real hour. " +
-                        "It shows on the Calendar and sends one alert when the time comes.",
+                        "It shows on the Timeline and sends one alert when the time comes.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(label, { label = it }, label = { Text("What") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -70,7 +70,7 @@ fun AddOwnDateDialog(entries: List<CalendarEntry>, nowMs: Long, onClose: (added:
     )
 }
 
-/** The list of own dates (the adding is in [AddOwnDateDialog], opened from the button by the Calendar title). [version] changes after an add. */
+/** The list of own dates (the adding is in [AddOwnDateDialog], opened from the button by the Timeline title). [version] changes after an add. */
 @Composable
 fun OwnDatesCard(entries: List<CalendarEntry>, nowMs: Long, version: Int, onAdd: () -> Unit) {
     val context = LocalContext.current

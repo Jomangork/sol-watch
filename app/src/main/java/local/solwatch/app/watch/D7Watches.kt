@@ -80,7 +80,7 @@ class Research2Watch(private val store: Store? = null) {
 
 /**
  * Update 106: frontier crews without life support start to leave (about 10% of the crew a game day, at least 1, beginning about 2 game days after the supplies run out; settlers go back to Earth). The API does not show pay, but it does show
- * when a place's crew supplies are used up (`sustainment[].supplies.netDaysLeft` at 0 or less, with crew there). One alert per place per
+ * when a place's organic supplies are used up (`sustainment[].supplies.netDaysLeft` at 0 or less, with crew there). One alert per place per
  * empty spell; it is allowed again once the place has supplies. (The supply warnings before it come from the company watcher.)
  */
 class CrewRisk(private val store: Store? = null) {
@@ -140,7 +140,7 @@ class CrewRisk(private val store: Store? = null) {
                 val gone = Math.round(before - crewNow).toInt()
                 out += Alert(
                     "crew_walkoff", Priority.URGENT, "Crew leaving $where: $gone gone, ${crewNow.toInt()} left",
-                    "$gone crew left $where since the last check and ${crewNow.toInt()} remain. Crew supplies there are out, and more will keep leaving until supplies arrive (settlers go back to Earth).$comingText",
+                    "$gone crew left $where since the last check and ${crewNow.toInt()} remain. Organic supplies there are out, and more will keep leaving until supplies arrive (settlers go back to Earth).$comingText",
                     day, nowMs, "crew_loss:$place:${crewNow.toInt()}", "company check", "Company",
                 )
             }
@@ -164,14 +164,14 @@ class CrewRisk(private val store: Store? = null) {
                 val top = peak[place] ?: crewNow
                 card += if (top - crewNow >= 0.9) AttentionLine(
                     "crew", "Crew leaving $where: ${Math.round(top).toInt()} down to ${crewNow.toInt()}",
-                    "${crewNow.toInt()} crew$jobsText. Crew supplies are out.$comingText",
+                    "${crewNow.toInt()} crew$jobsText. Organic supplies are out.$comingText",
                 ) else AttentionLine(
-                    "crew", "Crew supplies out at $where", "${crewNow.toInt()} crew$jobsText.$comingText",
+                    "crew", "Organic supplies out at $where", "${crewNow.toInt()} crew$jobsText.$comingText",
                 )
                 if (flagged.add(place)) {
                     changed = true
                     out += Alert(
-                        "crew_walkoff", Priority.URGENT, "Crew supplies are out at $where",
+                        "crew_walkoff", Priority.URGENT, "Organic supplies are out at $where",
                         "The ${crewNow.toInt()} crew at $where have no supplies left. Frontier crews without supplies start to leave about 2 game days later (about 10% a game day, at least 1; settlers go back to Earth).$comingText",
                         day, nowMs, "crew_out:$place", "company check", "Company",
                     )
@@ -181,8 +181,8 @@ class CrewRisk(private val store: Store? = null) {
                 tail[place] = day + 3.0
                 val lost = Math.round((peak.remove(place) ?: crewNow) - crewNow).toInt().coerceAtLeast(0)
                 out += Alert(
-                    "supplies_restored", Priority.NORMAL, "Crew supplies are back at $where",
-                    "Crew supplies are available again at $where. " + (if (lost > 0) "At least $lost crew were lost during the shortage (counted from when the app first saw it); ${crewNow.toInt()} remain. More can still leave for a short while." else "No crew were lost that I saw; ${crewNow.toInt()} remain."),
+                    "supplies_restored", Priority.NORMAL, "Organic supplies are back at $where",
+                    "Organic supplies are available again at $where. " + (if (lost > 0) "At least $lost crew were lost during the shortage (counted from when the app first saw it); ${crewNow.toInt()} remain. More can still leave for a short while." else "No crew were lost that I saw; ${crewNow.toInt()} remain."),
                     day, nowMs, "crew_back:$place:${nowMs / 60_000}", "company check", "Company",
                 )
             }

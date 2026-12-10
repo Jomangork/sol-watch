@@ -12,7 +12,10 @@ data class ResearchSnapshot(val known: Set<String>, val job: ResearchJob?, val j
 data class QueuedTech(val id: Long, val techId: String, val createdDay: Double, val reason: String?)
 
 /** Names for tech ids (from `/reference/techs`). Falls back to a tidied id so a name is never missing. */
-class TechNames(private val names: Map<String, String> = emptyMap()) {
+class TechNames(private val names: Map<String, String> = emptyMap(), private val days: Map<String, Double> = emptyMap()) {
+    /** The game's listed research time in game days (`/reference/techs` `days`), before our speed-ups; null when unknown. */
+    fun days(techId: String): Double? = days[techId]
+
     fun name(techId: String): String = names[techId] ?: if (techId.startsWith("investigation")) "Failure investigation" else tidy(techId)
 
     private fun tidy(id: String): String {
@@ -65,12 +68,15 @@ object Parsers {
     fun techNames(referenceTechsJson: String): TechNames {
         val arr = JSONObject(referenceTechsJson).optJSONArray("techs") ?: return TechNames()
         val map = HashMap<String, String>()
+        val days = HashMap<String, Double>()
         for (i in 0 until arr.length()) {
             val t = arr.optJSONObject(i) ?: continue
             val id = t.optString("id", "")
             val name = t.optString("name", "")
             if (id.isNotEmpty() && name.isNotEmpty()) map[id] = name
+            val d = t.optDouble("days", Double.NaN)
+            if (id.isNotEmpty() && !d.isNaN() && d > 0) days[id] = d
         }
-        return TechNames(map)
+        return TechNames(map, days)
     }
 }

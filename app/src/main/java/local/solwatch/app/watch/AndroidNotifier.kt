@@ -31,6 +31,8 @@ class AndroidNotifier(
     /** The tone picked for each audible level; read each time a notification is shown. */
     private val tones: () -> ToneChoice = { ToneChoice() },
 ) : NotificationSink {
+    private val memory = ShadeMemory(context)
+
     init {
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = context.getSystemService(NotificationManager::class.java)
@@ -86,8 +88,13 @@ class AndroidNotifier(
     @Suppress("MissingPermission") // checked in canPost()
     override fun show(n: PlannedNotification): Boolean {
         if (n.level == NotifyLevel.NONE || !canPost()) return false
+        // d36: a tap opens the app on the alert's full text (title and every line), where it is. Without keys (a test, or one brought
+        // back after an update) it opens Timeline > Earlier as before. The request code differs per notification so the extras are not shared.
+        val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (n.keys.isEmpty()) intent.putExtra(MainActivity.EXTRA_ROUTE, "timeline/past")
+        else intent.putExtra(MainActivity.EXTRA_ALERTS, AlertFull.pack(n.keys))
         val open = PendingIntent.getActivity(
-            context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            context, if (n.keys.isEmpty()) 0 else n.id, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val b = NotificationCompat.Builder(context, channelFor(n.level, tones(), n.chat))
@@ -110,6 +117,7 @@ class AndroidNotifier(
             b.setStyle(NotificationCompat.BigTextStyle().bigText(n.text))
         }
         NotificationManagerCompat.from(context).notify(n.id, b.build())
+        runCatching { memory.remember(n) } // d33: kept so it can come back after an app update
         return true
     }
 

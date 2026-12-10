@@ -162,8 +162,8 @@ object IndustryModel {
 
 /**
  * Storage filling up. Pure logic. Rules (kept from the old bridge, chosen with the owner 2026-11-19):
- *  - marks are 72, 48, 24, 12, 4 and 1 real hours before a store is full; 72 and 48 arrive as normal alerts,
- *    24 and below as urgent;
+ *  - marks are 72, 48, 24, 12, 6 and 1 real hours before a store is full; 72, 48 and 24 arrive as normal alerts,
+ *    12 and below as urgent (d37); a mark is skipped when the next one is under an hour away (d36 rule);
  *  - the first time a store is seen, the marks already behind it count as seen: nothing fires (no flood on install);
  *  - one reading is not a trend (a freight delivery unloading looks like a flood): a deeper mark fires only when
  *    the store has looked that way on [confirmReads] reads in a row;
@@ -174,7 +174,7 @@ object IndustryModel {
  * The times fed in are expected to be corrected for keep limits already ([IndustryModel.storage]).
  */
 class StorageWatcher(
-    private val marksHours: List<Int> = CountdownWatcher.DEFAULT_MARKS,
+    private val marksHours: List<Int> = CountdownWatcher.LEGACY_MARKS,
     private val confirmReads: Int = 2,
 ) {
     private class St(var handled: Int, var episode: Int = 0, var low: Int = 0)
@@ -212,7 +212,10 @@ class StorageWatcher(
                 if (st.low >= confirmReads) {
                     st.handled = crossed
                     st.low = 0
-                    if (hours != null && hours > 0) out += alert(room, marksHours[crossed], hours, placeNames, goodNames, gameNow, nowMs, st.episode)
+                    // d37 (the d36 rule): if the next smaller mark is under an hour away, skip this one (the smaller one will say it)
+                    val next = marksHours.getOrNull(crossed + 1)
+                    val skip = hours != null && next != null && hours - next < 1.0
+                    if (hours != null && hours > 0 && !skip) out += alert(room, marksHours[crossed], hours, placeNames, goodNames, gameNow, nowMs, st.episode)
                 }
             } else {
                 st.low = 0
@@ -235,21 +238,21 @@ class StorageWatcher(
         val pool = if (room.pool == "tank") "Tank storage" else "Dry storage"
         val text = StringBuilder("$pool at $where is full in ${ResearchWatcher.durationText(hours)} ($mark h warning).")
         if (!room.freeT.isNaN()) text.append(" ${tonnes(room.freeT)} free.")
-        if (room.filling.isNotEmpty()) {
-            val top = room.filling.take(3).joinToString(", ") { (g, t) -> "${goodNames[g] ?: g} +${tonnes(t)} a day".replace(" t a day", " t/day") }
+        if (room.filling.any { it.second != 0.0 }) {
+            val top = room.filling.filter { it.second != 0.0 }.take(3).joinToString(", ") { (g, t) -> "${goodNames[g] ?: g} +${tonnes(t)} a game day".replace(" t a game day", " t/game day") }
             text.append(" Filling: $top (keep limits counted).")
         } else if (!room.rateT.isNaN() && room.rateT > 0) {
-            text.append(" Filling ${tonnes(room.rateT)} a day.")
+            text.append(" Filling ${tonnes(room.rateT)} a game day.")
         }
         return Alert(
-            // two kinds so the Alerts screen can set them apart: 72 and 48 h (Gentle by default), 24 h and below (Loud)
-            if (mark <= 24) "storage_filling_soon" else "storage_filling", if (mark <= 24) Priority.URGENT else Priority.NORMAL,
+            // two kinds so the Alerts screen can set them apart: 72, 48 and 24 h (Gentle by default), 12 h and below (Loud)
+            if (mark <= 12) "storage_filling_soon" else "storage_filling", if (mark <= 12) Priority.URGENT else Priority.NORMAL,
             "Storage filling at $where", text.toString(),
             gameNow, nowMs, "storage:${room.key}:$episode:$mark", "/industry", "Industry",
         )
     }
 
-    private fun tonnes(t: Double) = "%,.0f t".format(java.util.Locale.ROOT, t)
+    private fun tonnes(t: Double) = (if (Math.abs(t) < 1) "%,.2f t" else if (Math.abs(t) < 10) "%,.1f t" else "%,.0f t").format(java.util.Locale.ROOT, t)
 
     fun snapshotJson(): String = JSONObject().also { o ->
         state.forEach { (k, v) -> o.put(k, JSONObject().put("h", v.handled).put("e", v.episode)) }
@@ -257,7 +260,7 @@ class StorageWatcher(
 
     companion object {
         /** A damaged saved state starts fresh (every store is then a first sighting: silent). */
-        fun restore(json: String, marks: List<Int> = CountdownWatcher.DEFAULT_MARKS): StorageWatcher = StorageWatcher(marks).also { w ->
+        fun restore(json: String, marks: List<Int> = CountdownWatcher.LEGACY_MARKS): StorageWatcher = StorageWatcher(marks).also { w ->
             runCatching {
                 val o = JSONObject(json)
                 for (k in o.keys()) {

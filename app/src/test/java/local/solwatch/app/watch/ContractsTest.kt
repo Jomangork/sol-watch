@@ -39,7 +39,7 @@ class ContractsTest {
         assertEquals("contract_digest", out[0].kind)
         assertEquals("Contracts", out[0].topic)
         assertTrue(out[0].title, out[0].title.startsWith("2 new contracts"))
-        assertTrue(out[0].text.indexOf("$300.0M") < out[0].text.indexOf("$50.0M")) // best first
+        assertTrue(out[0].text.indexOf("$300M") < out[0].text.indexOf("$50M")) // best first
         assertTrue(run(w, body(listOf(offer("a"), offer("b", 300.0), offer("c", 50.0)))).isEmpty()) // nothing new
     }
 
@@ -90,7 +90,7 @@ class ContractsTest {
         val out = run(w, body(won = listOf(wonRow("1", ME, "Old job", 10.0), wonRow("2", ME, "Deliver 260 t of space food to Natal", 35.0), wonRow("3", 5, "Someone else's", 99.0))))
         assertEquals(1, out.size)
         assertEquals("contract_result", out[0].kind)
-        assertTrue(out[0].text, out[0].text.contains("+$35.0M"))
+        assertTrue(out[0].text, out[0].text.contains("+$35M"))
         assertTrue(run(w, body(won = listOf(wonRow("2", ME, "Deliver 260 t of space food to Natal", 35.0)))).isEmpty())
     }
 
