@@ -114,7 +114,7 @@ class D50Test {
 
     @Test fun scoreOfTheDay() {
         val z = ZoneOffset.UTC
-        val morning = java.time.LocalDate.of(2026, 12, 7).atStartOfDay(z).toInstant().toEpochMilli()
+        val morning = java.time.LocalDate.of(2026, 12, 7).atTime(11, 0).atZone(z).toInstant().toEpochMilli()
         val s1 = ScoreDay.next(null, 26_778, morning + 300_000, z)
         val s2 = ScoreDay.next(s1, 27_068, morning + 16 * 3_600_000L, z)
         assertEquals(26_778L, ScoreDay.base(s2, morning + 17 * 3_600_000L, z))

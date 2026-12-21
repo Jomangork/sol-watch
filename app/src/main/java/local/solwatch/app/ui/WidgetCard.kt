@@ -44,7 +44,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 fun WidgetCard() {
     val context = LocalContext.current
     val w by Graph.widgetState
-    Section("Home-screen widget") {
+    Section("Phone widget") {
         Text(
             "To add it: press and hold an empty spot on your home screen, choose Widgets, then Sol Watch. " +
                 "It shows your company logo, whether the watcher is running, and the next things coming up in the next 24 hours " +

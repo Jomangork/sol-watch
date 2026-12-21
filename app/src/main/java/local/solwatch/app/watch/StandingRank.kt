@@ -11,7 +11,7 @@ import java.math.RoundingMode
  */
 object StandingRank {
     /** Standing words for the non-UEG factions: the label starts at the number. */
-    private val LABELS = listOf(Double.NEGATIVE_INFINITY to "Hostile", -50.0 to "Unfriendly", -10.0 to "Neutral", 10.0 to "Friendly", 50.0 to "Trusted")
+    private val LABELS = listOf(Double.NEGATIVE_INFINITY to "Hostile", -49.99 to "Unfriendly", -9.99 to "Neutral", 10.0 to "Friendly", 50.0 to "Trusted")
 
     /** The game's own UEG tier ladder (uegTier): none below 10, then these. */
     private val UEG_LADDER = listOf(10.0 to "Trusted", 25.0 to "Partner", 50.0 to "Ally", 75.0 to "Guardian")
@@ -25,7 +25,7 @@ object StandingRank {
             return "${tenths(next.first - standing)} to ${next.second}"
         }
         val next = LABELS.firstOrNull { it.first > standing } ?: return null
-        val need = Math.ceil(next.first - standing).toInt().coerceAtLeast(1)
+        val need = Math.ceil(next.first - standing - 0.011).toInt().coerceAtLeast(1)
         return "about $need to ${next.second}"
     }
 
@@ -52,6 +52,13 @@ object StandingRank {
         return tenths(rawLeft) + " left · ≈ +" + tenths(gain) + " pts"
     }
 
+    /** d46: the short text on a CLOSED faction row: "3.9 left" or "maxed today" (one number only: what is left); null when unknown. */
+    fun leftShort(rawLeft: Double?): String? = when {
+        rawLeft == null -> null
+        StandingPace.isMaxed(rawLeft) -> "maxed today"
+        else -> tenths(rawLeft) + " left"
+    }
+
     /** d40: the legend for [leftHead]. */
     const val HEAD_NOTE = "Left: contract standing you can still earn today. ≈ +N pts: about how many standing points that would add."
 
@@ -60,6 +67,23 @@ object StandingRank {
         val star = if (mark.isNotEmpty()) "$mark " else ""
         val shareRank = rank == "Paragon" || rank == "Partner"
         return if (id != StandingPace.UEG_ID && shareRank) label(standing) + " · " + star + rank else star + rank
+    }
+
+
+    /**
+     * d32: what is still missing for the two share ranks, only from Trusted (50) up and not for UEG: "Partner: 48 more standing + 1 share ·
+     * Paragon: 63 more standing + 1,000 shares". Partner needs 75 standing and 1 share, Paragon 90 and 1,000 shares (rules in Dash.rank).
+     * A rank already held is left out; null when both are held or the standing is below 50.
+     */
+    fun shareSteps(id: String, standing: Double, shares: Int): String? {
+        if (id == StandingPace.UEG_ID || standing < 50.0) return null
+        fun need(name: String, atStanding: Double, atShares: Int): String? {
+            val parts = mutableListOf<String>()
+            if (standing < atStanding) parts += Math.ceil(atStanding - standing - 0.011).toInt().coerceAtLeast(1).toString() + " more"
+            if (shares < atShares) { val n = atShares - shares; parts += java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(n) + if (n == 1) " share" else " shares" }
+            return if (parts.isEmpty()) null else "$name: " + parts.joinToString(" + ")
+        }
+        return listOfNotNull(need("Partner", 75.0, 1), need("Paragon", 90.0, 1000)).takeIf { it.isNotEmpty() }?.joinToString(" · ")
     }
 
     /** "2.6/5.6": the raw allowance used today over the cap; null when the read is unusable (missing, stale or over the cap). */

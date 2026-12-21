@@ -120,7 +120,7 @@ fun TimelineScreen(padding: PaddingValues) {
         // Pinned header: stays put while the list scrolls
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Timeline", style = MaterialTheme.typography.headlineSmall)
+                Text("Alerts", style = MaterialTheme.typography.headlineSmall)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     // the search box opens from this button (it stays open while a search is typed); closing it clears the search
                     if (view != TimelineView.MONTH) androidx.compose.material3.TextButton(onClick = {
@@ -250,7 +250,7 @@ private fun AlertRow(row: StoredAlert, now: Long, showKind: Boolean) {
         Row(Modifier.height(IntrinsicSize.Min)) {
             if (a.priority == Priority.URGENT) Box(Modifier.width(4.dp).fillMaxHeight().background(MaterialTheme.colorScheme.error))
             Row(Modifier.padding(12.dp).heightIn(min = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ChatLogo(a.title)
+                AlertBadge(a)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(a.title, style = MaterialTheme.typography.titleSmall)
                     if (a.text.isNotBlank()) Text(

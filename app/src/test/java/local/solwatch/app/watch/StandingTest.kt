@@ -34,6 +34,7 @@ class StandingTest {
         assertEquals("Politics", a[0].topic)
         assertEquals("Standing fell with Concord of Seven", a[0].title)
         assertEquals("Standing with Concord of Seven fell from 4.0 to 2.5 (-1.5).", a[0].text)
+        assertEquals("f:concord", a[0].who) // d40: the badge is the faction icon
         assertTrue(!a[0].text.contains("because"))
         // the number it fell to is the new baseline: no repeat, and a further drop is a new alert
         assertTrue(w.update(st("concord" to 2.5, "wsa" to 54.0), clock, 3_000L).isEmpty())

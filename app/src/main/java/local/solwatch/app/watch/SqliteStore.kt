@@ -10,20 +10,21 @@ import android.database.sqlite.SQLiteOpenHelper
  * Tables: `alerts` (history, one row per alert key) and `state` (one JSON text per watcher).
  */
 class SqliteStore(context: Context, name: String = "solwatch.db") :
-    SQLiteOpenHelper(context.applicationContext, name, null, 1), Store {
+    SQLiteOpenHelper(context.applicationContext, name, null, 2), Store {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, " +
                 "priority TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, game_day REAL, real_ms INTEGER NOT NULL, " +
-                "source TEXT NOT NULL, topic TEXT NOT NULL, saved_ms INTEGER NOT NULL)",
+                "source TEXT NOT NULL, topic TEXT NOT NULL, saved_ms INTEGER NOT NULL, who TEXT NOT NULL DEFAULT '')",
         )
         db.execSQL("CREATE INDEX alerts_time ON alerts(real_ms DESC, id DESC)")
         db.execSQL("CREATE TABLE state (name TEXT PRIMARY KEY, json TEXT NOT NULL)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Version 1 is the only one so far. Future versions add migrations here; never drop the user's history.
+        // Never drop the user's history. Version 2 (d40) adds the badge's who to each alert; old rows keep an empty one.
+        if (oldVersion < 2) db.execSQL("ALTER TABLE alerts ADD COLUMN who TEXT NOT NULL DEFAULT ''")
     }
 
     override fun saveAlert(alert: Alert, savedAtMs: Long): Boolean {
@@ -37,6 +38,7 @@ class SqliteStore(context: Context, name: String = "solwatch.db") :
             put("real_ms", alert.realMs)
             put("source", alert.source)
             put("topic", alert.topic)
+            put("who", alert.who)
             put("saved_ms", savedAtMs)
         }
         return writableDatabase.insertWithOnConflict("alerts", null, v, SQLiteDatabase.CONFLICT_IGNORE) != -1L
@@ -46,7 +48,7 @@ class SqliteStore(context: Context, name: String = "solwatch.db") :
 
     override fun alertByKey(key: String): StoredAlert? {
         readableDatabase.rawQuery(
-            "SELECT id, key, kind, priority, title, text, game_day, real_ms, source, topic, saved_ms FROM alerts WHERE key = ? LIMIT 1",
+            "SELECT id, key, kind, priority, title, text, game_day, real_ms, source, topic, saved_ms, who FROM alerts WHERE key = ? LIMIT 1",
             arrayOf(key),
         ).use { c -> return if (c.moveToFirst()) alertFromRow(c) else null }
     }
@@ -60,7 +62,7 @@ class SqliteStore(context: Context, name: String = "solwatch.db") :
             Alert(
                 kind = c.getString(2), priority = priority, title = c.getString(4), text = c.getString(5),
                 gameDay = if (c.isNull(6)) Double.NaN else c.getDouble(6), realMs = c.getLong(7),
-                key = c.getString(1), source = c.getString(8), topic = c.getString(9),
+                key = c.getString(1), source = c.getString(8), topic = c.getString(9), who = c.getString(11) ?: "",
             ),
             c.getLong(10),
         )
@@ -69,7 +71,7 @@ class SqliteStore(context: Context, name: String = "solwatch.db") :
     override fun alertsSinceExceptChat(sinceMs: Long, limit: Int): List<StoredAlert> {
         val out = ArrayList<StoredAlert>()
         readableDatabase.rawQuery(
-            "SELECT id, key, kind, priority, title, text, game_day, real_ms, source, topic, saved_ms FROM alerts " +
+            "SELECT id, key, kind, priority, title, text, game_day, real_ms, source, topic, saved_ms, who FROM alerts " +
                 "WHERE real_ms >= ? AND LOWER(topic) != 'chat' ORDER BY real_ms DESC, id DESC LIMIT ?",
             arrayOf(sinceMs.toString(), limit.toString()),
         ).use { c -> while (c.moveToNext()) out += alertFromRow(c) }
@@ -112,7 +114,7 @@ class SqliteStore(context: Context, name: String = "solwatch.db") :
         args += limit.toString()
         val out = ArrayList<StoredAlert>()
         readableDatabase.rawQuery(
-            "SELECT id, key, kind, priority, title, text, game_day, real_ms, source, topic, saved_ms FROM alerts" +
+            "SELECT id, key, kind, priority, title, text, game_day, real_ms, source, topic, saved_ms, who FROM alerts" +
                 (if (where.isEmpty()) "" else " WHERE " + where.joinToString(" AND ")) + " ORDER BY real_ms DESC, id DESC LIMIT ?",
             args.toTypedArray(),
         ).use { c ->

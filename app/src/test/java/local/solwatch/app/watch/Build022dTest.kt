@@ -38,9 +38,9 @@ class Build022dTest {
         val r = Runner(s.rig.api, s.rig.time, { s.rig.time.now }, null, phoneOffline = { false }, connectionNote = { _, t -> notes += t })
         val all = ArrayList<Alert>()
         repeat(6) { all += r.step(set).alerts; s.advance(61_000) }
-        assertEquals(listOf("server_unreachable"), all.map { it.kind })
+        assertEquals("no 90-second server alert any more (d47)", emptyList<String>(), all.map { it.kind })
         s.game.fail = false
-        assertEquals(listOf("server_recovered"), r.step(set).alerts.map { it.kind })
+        assertEquals("no short recovered alert either", emptyList<String>(), r.step(set).alerts.map { it.kind })
         assertTrue(notes.any { it.contains("the phone has a connection") })
     }
 

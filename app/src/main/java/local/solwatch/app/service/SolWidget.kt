@@ -546,7 +546,10 @@ class SolWidget : AppWidgetProvider() {
             val rate = glance.incomePerDayMillions
             val moneyText = glance.moneyMillions?.let { GlanceText.money(it) } ?: if (noData) "Unknown" else "-"
             val rpText = glance.rp?.let { GlanceText.rp(it) } ?: ""
-            val rpRateText = glance.rpPerDay?.let { GlanceText.rpRate(it) } ?: ""
+            // d24: a solar flare cuts the RP income: the flask and the rate turn orange and say until when
+            val flareOn = glance.flareEndMs?.takeIf { it > now }
+            val rpRateText = (glance.rpPerDay?.let { GlanceText.rpRate(it) } ?: "") + (flareOn?.let { " \u2600\uFE0E until " + TimeText.smart(it, now) } ?: "")
+            val flareOrange = 0xFFFF9800.toInt()
             for (suffix in listOf(0, 1)) {
                 val (mv, mr, rv, rr, ri) = if (suffix == 0) listOf(R.id.w_money_value, R.id.w_money_rate, R.id.w_rp_value, R.id.w_rp_rate, R.id.w_rp_icon)
                 else listOf(R.id.w_money_value_s, R.id.w_money_rate_s, R.id.w_rp_value_s, R.id.w_rp_rate_s, R.id.w_rp_icon_s)
@@ -557,9 +560,9 @@ class SolWidget : AppWidgetProvider() {
                 views.setTextViewText(rv, rpText)
                 views.setTextColor(rv, p.rp)
                 views.setTextViewText(rr, rpRateText)
-                views.setTextColor(rr, p.rp)
+                views.setTextColor(rr, if (flareOn != null) flareOrange else p.rp)
                 views.setViewVisibility(ri, if (glance.rp == null) View.GONE else View.VISIBLE)
-                views.setInt(ri, "setColorFilter", p.rp)
+                views.setInt(ri, "setColorFilter", if (flareOn != null) flareOrange else p.rp)
                 if (suffix == 1) {
                     // side by side the box is narrow: very large figures get a smaller font instead of being cut
                     val size = when { moneyText.length + rpText.length >= 17 -> 12f; moneyText.length + rpText.length >= 14 -> 14f; else -> 16f }
@@ -579,8 +582,8 @@ class SolWidget : AppWidgetProvider() {
                 views.setTextViewText(R.id.w_res_when, when1)
                 views.setTextColor(R.id.w_res_when, p.strong)
             }
-            views.setTextViewText(R.id.w_res_name, r?.name ?: if (noData) "Unknown" else "Nothing being researched")
-            views.setTextColor(R.id.w_res_name, p.ink)
+            views.setTextViewText(R.id.w_res_name, r?.name ?: if (noData) "Unknown" else "Idle: pick a project")
+            views.setTextColor(R.id.w_res_name, if (r == null && !noData) p.amber else p.ink)
             views.setImageViewBitmap(R.id.w_res_bar, bar(r?.progress ?: 0.0, p.strong, p.track))
             views.setViewVisibility(R.id.w_res_bar, if (r?.progress != null) View.VISIBLE else View.INVISIBLE)
             val r2 = glance.research2

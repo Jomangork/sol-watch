@@ -54,7 +54,7 @@ object OneRow {
                 i.showAttention -> attentionLine ?: OneRowLine("Nothing needs attention", OneRowTone.STRONG)
                 i.showNextEvent -> i.nextEvent?.let { OneRowLine(it, OneRowTone.INK) } ?: OneRowLine("No big date ahead", OneRowTone.STRONG)
                 i.showMoney -> OneRowLine(i.money ?: "-", OneRowTone.GOOD)
-                i.showResearch -> OneRowLine(i.research ?: "Nothing being researched", OneRowTone.INK)
+                i.showResearch -> OneRowLine(i.research ?: "Idle: pick a project", OneRowTone.INK)
                 i.showBreakIn -> OneRowLine(i.breakIn ?: "No break-in files to collect", OneRowTone.STRONG)
                 else -> OneRowLine(i.arrival ?: "No craft under way", OneRowTone.INK)
             }

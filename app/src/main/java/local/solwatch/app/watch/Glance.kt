@@ -13,6 +13,13 @@ data class MeInfo(
     val score: Long? = null, val uegStanding: Double? = null, val uegTier: String? = null,
 )
 
+/** d22: slot 1 as the cards show it: the model's figures when it has them, else the old time-based way. */
+internal fun glanceOf0(j: ResearchJob, name: String?, s: ResearchModel.Slot?, gameNow: Double?, clock: GameClock?): ResearchGlance {
+    if (s != null) return ResearchGlance(name ?: j.techId, s.progress, s.doneDay?.let { clock?.realMsFor(it) } ?: clock?.realMsFor(j.completeDay))
+    val progress = if (gameNow != null && j.completeDay > j.startDay) ((gameNow - j.startDay) / (j.completeDay - j.startDay)).coerceIn(0.0, 1.0) else null
+    return ResearchGlance(name ?: j.techId, progress, clock?.realMsFor(j.completeDay))
+}
+
 object GlanceParse {
     fun me(body: String): MeInfo? {
         val o = runCatching { JSONObject(body) }.getOrNull() ?: return null
@@ -24,7 +31,7 @@ object GlanceParse {
 }
 
 /** One of our craft on its way: name, where to, and when it arrives (Unix ms). */
-data class Trip(val name: String, val to: String, val atMs: Long)
+data class Trip(val name: String, val to: String, val atMs: Long, val toId: String = "")
 
 /** The current research, as the widget shows it. [progress] is 0..1 or null when unknown. */
 data class ResearchGlance(val name: String, val progress: Double?, val doneMs: Long?)
@@ -98,6 +105,8 @@ data class Glance(
     /** Research points now (projected from the last settlement) and per game day. */
     val rp: Double? = null,
     val rpPerDay: Double? = null,
+    /** d24: real time a running solar flare ends (craft in safe mode earn no RP until then, so the income is reduced); null = no flare now. */
+    val flareEndMs: Long? = null,
     /** Set while reads of the game are failing (phone offline or game not answering); null when all is well. */
     val offline: ConnectionProblem? = null,
     /** What waits in the research queue, in the game's order (from `/company` `queues`), with time estimates; empty when nothing is queued. */
@@ -125,6 +134,9 @@ data class Glance(
             offline: ConnectionProblem? = null,
             queue: List<QueuedGlance> = emptyList(),
             scoreBase: Long? = null,
+            /** d22: the game's own progress rules (bar by RP, bank after draws, finish with slot hand-over); null = old time-based way. */
+            model: ResearchModel.Result? = null,
+            flareEndMs: Long? = null,
             placeName: (String) -> String,
         ): Glance {
             val gameNow = clock?.gameDayAt(nowMs) ?: me?.gameDay
@@ -133,11 +145,9 @@ data class Glance(
                 me.incomeRate != null && me.settledDay != null && gameNow != null -> me.money + me.incomeRate * (gameNow - me.settledDay)
                 else -> me.money
             }
-            val research = job?.let {
-                val progress = if (gameNow != null && it.completeDay > it.startDay) ((gameNow - it.startDay) / (it.completeDay - it.startDay)).coerceIn(0.0, 1.0) else null
-                ResearchGlance(techName ?: it.techId, progress, clock?.realMsFor(it.completeDay))
-            }
+            val research = job?.let { glanceOf0(it, techName, model?.slots?.getOrNull(0), gameNow, clock) }
             fun glanceOf(j: ResearchJob, name: String?): ResearchGlance {
+                model?.slots?.getOrNull(1)?.let { s -> return ResearchGlance(name ?: j.techId, s.progress, s.doneDay?.let { clock?.realMsFor(it) } ?: clock?.realMsFor(j.completeDay)) }
                 val progress = if (gameNow != null && j.completeDay > j.startDay) ((gameNow - j.startDay) / (j.completeDay - j.startDay)).coerceIn(0.0, 1.0) else null
                 return ResearchGlance(name ?: j.techId, progress, clock?.realMsFor(j.completeDay))
             }
@@ -153,18 +163,20 @@ data class Glance(
                 incomePerDayMillions = me?.incomeRate,
                 research = research,
                 tripsUnderWay = flying.size,
-                trips = flying.take(3).map { Trip(it.name, placeName(it.destinationId), clock!!.realMsFor(it.arriveDay)) },
-                tripsAll = flying.take(10).map { Trip(it.name, placeName(it.destinationId), clock!!.realMsFor(it.arriveDay)) },
+                trips = flying.take(3).map { Trip(it.name, placeName(it.destinationId), clock!!.realMsFor(it.arriveDay), it.destinationId) },
+                tripsAll = flying.take(10).map { Trip(it.name, placeName(it.destinationId), clock!!.realMsFor(it.arriveDay), it.destinationId) },
                 research2 = job2?.let { glanceOf(it, tech2Name) },
                 slot2 = slot2 || job2 != null,
                 breakIn = breakIn,
                 attention = attention,
                 rp = when {
+                    model?.bank != null -> model.bank
                     me?.rp == null -> null
                     me.rpRate != null && me.settledDay != null && gameNow != null -> me.rp + me.rpRate * (gameNow - me.settledDay)
                     else -> me.rp
                 },
                 rpPerDay = me?.rpRate,
+                flareEndMs = flareEndMs,
                 offline = offline,
                 researchQueue = queue,
                 score = me?.score,

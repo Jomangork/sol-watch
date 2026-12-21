@@ -39,7 +39,7 @@ class AlertKindsTest {
         s.runner.step(set).alerts.forEach { seen[it.kind] = it }
         s.game.fail = true
         repeat(8) { s.advance(61_000); s.runner.step(set).alerts.forEach { seen[it.kind] = it } } // the server verdict is held for 90 s
-        assertTrue("saw ${seen.keys}", seen.keys.containsAll(listOf("research_finished", "server_unreachable")))
+        assertTrue("saw ${seen.keys}", seen.keys.containsAll(listOf("research_finished")))
         val policy = NotifyPolicy()
         for ((kind, alert) in seen) {
             assertTrue("kind $kind is in the table", AlertKinds.all.any { it.id == kind })

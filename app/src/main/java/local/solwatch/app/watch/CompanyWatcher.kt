@@ -58,13 +58,18 @@ class CompanyWatcher(private val marksHours: List<Int> = CountdownWatcher.LEGACY
                 stuck[q.optLong("id")] = reason to q
             }
         }
-        val fresh = stuck.filter { (id, rq) -> blocked[id] != rq.first }
+        // d27: the game writes the shortfall into the reason ("Short of 5,886 t ..."), and it shrinks a little every read; the same item with the
+        // same cause (numbers ignored) is not new
+        val fresh = stuck.filter { (id, rq) -> blocked[id]?.let { shape(it) } != shape(rq.first) }
         if (!first && fresh.isNotEmpty()) {
-            val lines = fresh.values.map { (reason, q) -> heading(q) + reason }
+            // identical lines (three queued launches with the same cause) are listed once with a count
+            val counted = LinkedHashMap<String, Int>()
+            fresh.values.forEach { (reason, q) -> val l = heading(q) + reason; counted[l] = (counted[l] ?: 0) + 1 }
+            val lines = counted.map { (l, n) -> if (n > 1) "$l (\u00d7$n)" else l }
             out += Alert(
                 "queue_blocked", Priority.NORMAL,
                 if (fresh.size == 1) "Queued action blocked" else "${fresh.size} queued actions blocked",
-                if (fresh.size == 1) lines[0] else lines.joinToString("\n") { "• $it" },
+                if (lines.size == 1 && fresh.size == 1) lines[0] else lines.joinToString("\n") { "• $it" },
                 gameDay, nowMs, "qb:" + fresh.entries.joinToString(",") { "${it.key}:${it.value.first}" }, "/company", "Company",
             )
         }
@@ -134,6 +139,9 @@ class CompanyWatcher(private val marksHours: List<Int> = CountdownWatcher.LEGACY
             else -> "about ${maxOf(1L, Math.round(h))} hours".replace("about 1 hours", "about 1 hour")
         }
     }
+
+    /** A reason with its numbers replaced, so a shortfall that shrinks or a room count that changes does not make it a new reason. */
+    private fun shape(reason: String) = reason.replace(Regex("[0-9][0-9.,]*"), "#")
 
     private fun nice(id: String) = id.replace('_', ' ').replaceFirstChar { it.uppercase() }
     private fun tidy(id: String) = id.replace('_', ' ').replace('/', ' ').trim().replaceFirstChar { it.uppercase() }

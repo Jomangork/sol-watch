@@ -81,6 +81,8 @@ class SiteWatcher(
 
     private val stalls = LinkedHashMap<Long, Pair<String, Int>>() // siteId -> (reason, reads in a row)
     private val announced = LinkedHashMap<String, Long>() // "siteId|state" -> when
+    /** d27: when each stopped group (place + sites) was last told, for the "stopped again" line (kept in memory only; a restart forgets it). */
+    private val stopTold = HashMap<String, MutableList<Long>>()
     private val slow = LinkedHashMap<Long, Posted>()
     /** d34: sites stopped for want of any crew that were already told once; told again only after they ran or got crew. */
     private val noCrew = LinkedHashSet<Long>()
@@ -239,11 +241,21 @@ class SiteWatcher(
                 // d35: mechanical supplies run the plant that makes them, so a place out of them stays stuck
                 if (gk in selfStuck) "\nMechanical supplies are needed to make mechanical supplies too, so $where can't restart by itself: send some in (outpost card › Send upkeep here) or move some from another of our places." else ""
             val ids = groupIds.getValue(gk).sorted().joinToString(",")
+            // d27: the same sites stopping again within a day (a place that restarts and runs dry again) is told once more, but quietly
+            var again = 0
+            if (state == "stopped") {
+                val times = stopTold.getOrPut("$place:$ids") { ArrayList() }
+                times.removeAll { nowMs - it > DAY_MS }
+                again = times.size
+                times += nowMs
+            }
             out += Alert(
-                if (state == "stopped") "site_stopped" else "site_slowed", if (state == "stopped") Priority.NORMAL else Priority.LOW,
-                title, text, gameNow, nowMs, "sites:$place:$state:$ids:${nowMs / 3_600_000L}", "/industry/flows", "Industry",
+                if (state == "stopped") (if (again > 0) "site_stopped_again" else "site_stopped") else "site_slowed", if (state == "stopped" && again == 0) Priority.NORMAL else Priority.LOW,
+                title, text + if (again > 0) "\nStopped again: ${again + 1}${if (again == 1) "nd" else if (again == 2) "rd" else "th"} time in 24 hours." else "",
+                gameNow, nowMs, "sites:$place:$state:$ids:${nowMs / 3_600_000L}", "/industry/flows", "Industry",
             )
         }
+        stopTold.entries.removeAll { e -> e.value.isEmpty() || nowMs - e.value.last() > DAY_MS }
         return out
     }
 
@@ -258,12 +270,13 @@ class SiteWatcher(
             val c = crew?.get(s.placeId)
             when {
                 c == null -> "the game says staffing (crew not checked)"
-                c.first <= 0.0 && c.second > 0.0 -> "no crew here (0 of ${num(c.second)})"
+                c.first <= 0.0 && c.second > 0.0 -> "no crew here (${num(c.second)} needed)"
                 c.first < c.second && state == "stopped" ->
-                    "crew is short (${num(c.first)} of ${num(c.second)}), and something else is missing too (a short crew only slows a site)"
-                c.first < c.second -> "not enough crew (${num(c.first)} of ${num(c.second)})"
+                    "crew is short (${num(c.first)} here, ${num(c.second)} needed), and something else is missing too (a short crew only slows a site)"
+                c.first < c.second -> "not enough crew (${num(c.first)} here, ${num(c.second)} needed)"
                 hazard != null -> hazard
-                else -> "the game says staffing, but crew is full (${num(c.first)} of ${num(c.second)}): possibly a hazard hit or a walkout"
+                // d47: the second number is what the place NEEDS (sustainment `needed`), not a capacity: "85.7 of 4" read as nonsense at Great Red Spot
+                else -> "the game says staffing, but the crew is enough (${num(c.first)} here, ${num(c.second)} needed): possibly a hazard hit or a walkout"
             }
         }
         "power" -> "not enough power"
@@ -305,6 +318,7 @@ class SiteWatcher(
         .toString()
 
     companion object {
+        private const val DAY_MS = 24 * 3_600_000L
         private val IGNORED = setOf("paused", "keepLimit")
 
         /** A damaged saved state starts fresh: the next read is a first look (silent). */

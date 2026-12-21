@@ -99,7 +99,7 @@ class PowerWatcher(private val marksHours: List<Int> = CountdownWatcher.LEGACY_M
             if (step >= 0) {
                 if (sKey !in told || (before != null && step > before)) {
                     told += sKey
-                    val pct = Math.round(pl.share * 100).toInt()
+                    val pct = pctText(pl.share)
                     out += Alert(
                         "power_short", Priority.NORMAL, "Power short at ${name(pl.placeId)}",
                         "${name(pl.placeId)} gets only $pct% of the power it needs. Production there may slow.",
@@ -113,7 +113,7 @@ class PowerWatcher(private val marksHours: List<Int> = CountdownWatcher.LEGACY_M
             if (lifeNow) {
                 if (lKey !in told) {
                     told += lKey
-                    val pct = Math.round(pl.lifeShare * 100).toInt()
+                    val pct = pctText(pl.lifeShare)
                     out += Alert(
                         "power_life_short", Priority.URGENT, "Life support short at ${name(pl.placeId)}",
                         "Life support at ${name(pl.placeId)} gets only $pct% of its power. The crew there is at risk.",
@@ -209,6 +209,11 @@ class PowerWatcher(private val marksHours: List<Int> = CountdownWatcher.LEGACY_M
 
     companion object {
         private const val EPS = 0.001
+        /** d27: a share just under 100% must not read "100%": from 99.5% up it is cut (not rounded) to one decimal ("99.8"). */
+        fun pctText(share: Double): String {
+            val p = share * 100
+            return if (p >= 99.5 && p < 100.0) String.format(java.util.Locale.ROOT, "%.1f", Math.floor(p * 10) / 10) else Math.round(p).toString()
+        }
         /** The critical warning goes out at this many real hours left (15 minutes); it re-arms once the fuel is back above [CRITICAL_RESET_HOURS]. */
         const val CRITICAL_HOURS = 0.25
         const val CRITICAL_RESET_HOURS = 1.0

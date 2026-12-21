@@ -83,6 +83,31 @@ object GameLogo {
         return out
     }
 
+    /** d54: the names of the pirate bands (`kind` "pirate") in a `/companies` reply. */
+    fun piratesFrom(body: String): Set<String> {
+        val companies = runCatching { JSONObject(body).optJSONArray("companies") }.getOrNull() ?: return emptySet()
+        val out = LinkedHashSet<String>()
+        for (i in 0 until companies.length()) {
+            val c = companies.optJSONObject(i) ?: continue
+            val name = c.optString("name", "").trim()
+            if (name.isNotEmpty() && c.optString("kind", "") == "pirate") out += name
+        }
+        return out
+    }
+
+    /** d39: every company's colour in a `/companies` reply: name to "#rrggbb" (companies with no valid colour are left out). */
+    fun colorsFrom(body: String): Map<String, String> {
+        val companies = runCatching { JSONObject(body).optJSONArray("companies") }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for (i in 0 until companies.length()) {
+            val c = companies.optJSONObject(i) ?: continue
+            val name = c.optString("name", "").trim()
+            val colour = c.optString("color", "").trim()
+            if (name.isNotEmpty() && WhoBadgeRules.parseColor(colour) != null) out[name] = colour
+        }
+        return out
+    }
+
     /** The company name in a chat alert title ("Global chat: Orion Industries"), or null for any other title. */
     fun chatCompany(title: String): String? {
         for (prefix in listOf("Global chat: ", "Alliance chat: ")) if (title.startsWith(prefix)) return title.removePrefix(prefix).trim().takeIf { it.isNotEmpty() }
@@ -97,6 +122,45 @@ object GameLogo {
             ?: o.optJSONArray("alliances")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.firstOrNull { it.optLong("id", -1) == allianceId } }
             ?: return null
         return save(found.optString("logo", "").takeIf { it != "null" }, palette(found))
+    }
+
+    /** d46: `/companies` `navyOf` (the alliance id a player navy belongs to): navy company name to alliance id. The name's tag can be stale ("[SOLHQ] Navy" is SOLO's). */
+    fun navyOfFrom(body: String): Map<String, Long> {
+        val arr = runCatching { JSONObject(body).optJSONArray("companies") }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<String, Long>()
+        for (i in 0 until arr.length()) {
+            val c = arr.optJSONObject(i) ?: continue
+            val name = c.optString("name", "").trim()
+            if (name.isNotEmpty() && c.has("navyOf") && !c.isNull("navyOf") && c.optLong("navyOf", 0) > 0) out[name] = c.optLong("navyOf")
+        }
+        return out
+    }
+
+    /** d46: every alliance's saved logo by alliance id (`/alliance` `alliances[]`). */
+    fun allianceLogosById(body: String): Map<Long, String> {
+        val arr = runCatching { JSONObject(body).optJSONArray("alliances") }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<Long, String>()
+        for (i in 0 until arr.length()) {
+            val a = arr.optJSONObject(i) ?: continue
+            save(a.optString("logo", "").takeIf { it != "null" }, palette(a))?.let { out[a.optLong("id")] = it }
+        }
+        return out
+    }
+
+    /** d46: navy name to its alliance's logo, matched by `navyOf` (not by the tag in the name). */
+    fun navyLogos(navyOf: Map<String, Long>, logos: Map<Long, String>): Map<String, String> =
+        navyOf.mapNotNull { (name, id) -> logos[id]?.let { name to it } }.toMap()
+
+    /** d44: a player alliance's navy is the company "[TAG] Navy": its logo is the alliance's. `/alliance` `alliances[]` has tag and logo for all of them. */
+    fun navyLogosFrom(body: String): Map<String, String> {
+        val arr = runCatching { JSONObject(body).optJSONArray("alliances") }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for (i in 0 until arr.length()) {
+            val a = arr.optJSONObject(i) ?: continue
+            val tag = a.optString("tag", "").trim().takeIf { it.isNotEmpty() && it != "null" } ?: continue
+            save(a.optString("logo", "").takeIf { it != "null" }, palette(a))?.let { out["[$tag] Navy"] = it }
+        }
+        return out
     }
 
     /** Our alliance's name out of an `/alliance` reply, or null. */

@@ -142,7 +142,8 @@ class ContractWatcher {
     private val pendingAlliance = LinkedHashMap<String, AllianceJob>()
     private var lastAllianceMs = 0L
 
-    fun update(s: ContractsState, ourId: Long?, filter: ContractFilter, clock: GameClock?, nowMs: Long): List<Alert> {
+    /** [maxedNotes]: faction id to "WSA standing is maxed until 4:03 AM" for factions whose daily standing is used up (d47); empty when unknown. */
+    fun update(s: ContractsState, ourId: Long?, filter: ContractFilter, clock: GameClock?, nowMs: Long, maxedNotes: Map<String, String> = emptyMap()): List<Alert> {
         val out = ArrayList<Alert>()
         val gameNow = clock?.gameDayAt(nowMs) ?: 0.0
         fun alert(kind: String, title: String, text: String, key: String) =
@@ -167,14 +168,14 @@ class ContractWatcher {
                 out += alert(
                     if (ours) "contract_repair_ours" else "contract_repair_other",
                     if (ours) "Repair offer for your craft" else "Repair offer on the board",
-                    "${r.title}: ${GameText.reward(r.money, r.rp)}${left(r.expiresDay)}." + standingText(r),
+                    "${r.title}: ${GameText.reward(r.money, r.rp)}${left(r.expiresDay)}." + standingText(r, maxedNotes),
                     "contract_repair:${r.id}",
                 )
             }
             val passing = board.filter { filter.passes(it, wonWords) }.sortedByDescending { it.money }
             if (passing.isNotEmpty()) {
                 val best = passing.take(3).joinToString(" ") { o ->
-                    "${o.title}: ${GameText.reward(o.money, o.rp)}${left(o.expiresDay)}." + standingText(o)
+                    "${o.title}: ${GameText.reward(o.money, o.rp)}${left(o.expiresDay)}." + standingText(o, maxedNotes)
                 }
                 val more = if (passing.size > 3) " ${passing.size - 3} more." else ""
                 out += alert(
@@ -214,11 +215,12 @@ class ContractWatcher {
         return out
     }
 
-    private fun standingText(o: Offer): String {
+    private fun standingText(o: Offer, maxedNotes: Map<String, String> = emptyMap()): String {
         val g = o.standingGain ?: return ""
         val who = o.factionId?.let { " with ${GameText.tidy(it)}" } ?: ""
         val r = o.standingRival?.let { ", rivals -${String.format(Locale.ROOT, "%,.0f", kotlin.math.abs(it))}" } ?: ""
-        return " Standing +${String.format(Locale.ROOT, "%,.0f", g)}$who$r."
+        val maxed = o.factionId?.let { maxedNotes[it] }?.let { " $it." } ?: ""
+        return " Standing +${String.format(Locale.ROOT, "%,.0f", g)}$who$r.$maxed"
     }
 
     fun snapshotJson(): String = JSONObject()

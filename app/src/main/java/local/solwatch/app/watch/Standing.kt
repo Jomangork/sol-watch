@@ -64,7 +64,7 @@ class StandingWatcher(private val tolerance: Double = 0.05) {
                 out += Alert(
                     "ueg_tier", if (up) Priority.LOW else Priority.NORMAL, "UEG tier ${if (up) "rose" else "fell"}: $before to $t",
                     "Your UEG tier went from $before to $t${s.uegStanding?.let { " (standing ${num(it)})" } ?: ""}.",
-                    clock?.gameDayAt(nowMs) ?: 0.0, nowMs, "ueg_tier:$t:$nowMs", "/factions", "Politics",
+                    clock?.gameDayAt(nowMs) ?: 0.0, nowMs, "ueg_tier:$t:$nowMs", "/factions", "Politics", who = Who.faction("ueg"),
                 )
             }
             tier = t
@@ -74,7 +74,8 @@ class StandingWatcher(private val tolerance: Double = 0.05) {
         fun label(id: String) = if (id == UEG_KEY) "UEG colony standing" else "Standing with ${name(id)}"
         val title = if (drops.size == 1) (if (drops[0].first == UEG_KEY) "UEG colony standing fell" else "Standing fell with ${name(drops[0].first)}") else "Faction standing fell"
         val text = drops.joinToString(" ") { (id, a, b) -> "${label(id)} fell from ${num(a)} to ${num(b)} (${num(b - a)})." }
-        out += Alert("standing_drop", Priority.NORMAL, title, text, clock?.gameDayAt(nowMs) ?: 0.0, nowMs, "standing:$nowMs", "/factions", "Politics")
+        out += Alert("standing_drop", Priority.NORMAL, title, text, clock?.gameDayAt(nowMs) ?: 0.0, nowMs, "standing:$nowMs", "/factions", "Politics",
+            who = if (drops.size == 1) Who.faction(if (drops[0].first == UEG_KEY) "ueg" else drops[0].first) else "")
         return out
     }
 

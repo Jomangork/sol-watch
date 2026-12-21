@@ -142,7 +142,7 @@ class DriverWatcher {
         toldNoKeep.retainAll(ordersNow)
 
         // "Low" = under a day of use (24 game days; 1 game day = 1 real hour). The stock target is 200 days of use: a restock
-        // goal, so a place a little under it is not in danger (live data, 7 Dec: Tycho and Pallas sit just under theirs).
+        // goal, so a place a little under it is not in danger (live data, 7 Dec: two places sit just under theirs).
         fun perDay(p: String, g: String) = data.use[p]?.get(g) ?: 0.0
         fun low(p: String, g: String) = perDay(p, g) * LOW_DAYS
         fun lasts(p: String, g: String, left: Double): String {

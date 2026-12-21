@@ -11,6 +11,7 @@ import local.solwatch.app.ui.NavIcons
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,7 +68,16 @@ class MainActivity : ComponentActivity() {
                 if (whatsNew.isNotEmpty()) WhatsNewDialog(whatsNew) { whatsNew = emptyList() }
                 // The screen shown, saved by name (not number) under its own key, so an old saved tab number is simply not read back.
                 var screen by rememberSaveable(key = "screen") { mutableStateOf(S_HOME) }
-                androidx.compose.runtime.LaunchedEffect(screen) { if (BAR.none { it.first == screen }) screen = S_HOME } // so the bar marks Home too
+                // d49: the phone's clock and battery icons follow the app's own theme (dark icons on a light page), not the phone's setting;
+                // the Map is always dark, so it keeps light icons.
+                val pageIsLight = androidx.compose.material3.MaterialTheme.colorScheme.background.let { androidx.compose.ui.graphics.Color(it.value).luminance() } > 0.5f
+                val barView = androidx.compose.ui.platform.LocalView.current
+                androidx.compose.runtime.SideEffect {
+                    val c = androidx.core.view.WindowCompat.getInsetsController(window, barView)
+                    c.isAppearanceLightStatusBars = pageIsLight && screen != S_MAP
+                    c.isAppearanceLightNavigationBars = pageIsLight
+                }
+                androidx.compose.runtime.LaunchedEffect(screen) { if (bar().none { it.first == screen }) screen = S_HOME } // so the bar marks Home too
                 fun open(r: Route) {
                     screen = screenOf(r)
                     r.timelineOpen()?.let { Graph.timelineOpen.value = it }
@@ -80,17 +90,21 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     bottomBar = {
                         NavigationBar {
-                            BAR.forEach { (key, label, icon) ->
+                            bar().forEach { (key, label, icon) ->
                                 NavigationBarItem(selected = screen == key, onClick = { screen = key }, icon = { Icon(icon, contentDescription = null) }, label = { Text(label) })
                             }
                         }
                     },
                 ) { innerPadding ->
                     // a name no longer in the bar ("watch" saved before d18) shows Home
-                    when (if (BAR.any { it.first == screen }) screen else S_HOME) {
-                        S_HOME -> DashboardScreen(innerPadding, onOpen = { open(it) }, onOpenSetup = toSetup)
+                    when (if (bar().any { it.first == screen }) screen else S_HOME) {
+                        S_HOME -> DashboardScreen(innerPadding, onOpen = { open(it) }, onOpenSetup = toSetup,
+                            onShowOnMap = if (BuildConfig.DEV) ({ id -> Graph.mapTarget.value = id; screen = S_MAP }) else null,
+                            onOpenIntel = if (BuildConfig.DEV) ({ screen = S_INTEL }) else null)
                         S_TIMELINE -> TimelineScreen(innerPadding)
                         S_PLANS -> PlansScreen(innerPadding)
+                        S_MAP -> local.solwatch.app.ui.MapScreen(innerPadding) { screen = S_HOME }
+                        S_INTEL -> local.solwatch.app.ui.IntelScreen(innerPadding, if (BuildConfig.DEV) ({ id -> Graph.mapTarget.value = id; screen = S_MAP }) else null)
                         else -> SettingsScreen(innerPadding, settingsStart) { settingsStart = null }
                     }
                 }
@@ -109,12 +123,17 @@ class MainActivity : ComponentActivity() {
         private const val S_TIMELINE = "timeline"
         private const val S_PLANS = "plans"
         private const val S_SETTINGS = "settings"
+        private const val S_MAP = "map" // dev build only (the public build has no Map tab)
+        private const val S_INTEL = "intel" // dev build only for now: rivals, NPCs and Corps
         private val BAR = listOf(
             Triple(S_HOME, "Home", NavIcons.Dashboard),
-            Triple(S_TIMELINE, "Timeline", NavIcons.Calendar),
+            Triple(S_TIMELINE, "Alerts", NavIcons.Bell),
             Triple(S_PLANS, "Plans", NavIcons.Plans),
             Triple(S_SETTINGS, "Settings", NavIcons.Settings),
         )
+
+        /** The bar: in the dev build Intel sits between Alerts and Plans, and Map between Plans and Settings. */
+        private fun bar() = if (BuildConfig.DEV) BAR.take(2) + Triple(S_INTEL, "Intel", NavIcons.IntelRadar) + BAR[2] + Triple(S_MAP, "Map", NavIcons.Map) + BAR.drop(3) else BAR
 
         /** Which of today's screens a route opens: every Timeline view is the Timeline tab. */
         private fun screenOf(r: Route): String = when (r.tab) {

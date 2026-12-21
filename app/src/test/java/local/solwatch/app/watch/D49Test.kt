@@ -7,7 +7,7 @@ import org.junit.Test
 
 /** d30: UEG projects under construction, live standing order, and the projects switch. */
 class D49Test {
-    // the two open projects from the 7 Dec /ueg sample (MiniTestPC), plus a built one and an unknown one
+    // the two open projects from the 7 Dec /ueg sample (the API host), plus a built one and an unknown one
     private val ueg = """{"projects":[
         {"stationId":"pearson","builtDay":12584.0,"contributors":[]},
         {"stationId":"clarke_ring","builtDay":null,"elevator":{"pools":{"rails":{"nanotube_ribbon":583.75},"truss":{"iron_nickel":200000},"arrays":{"power_unit":3000}}},

@@ -200,7 +200,7 @@ class RunnerTest {
     }
 
     @Test
-    fun aDeadServerGivesOneUnreachableAlertThenOneRecoveredAlert() {
+    fun aShortServerOutageGivesNoAlert() {
         val s = Setup()
         s.game.fail = true
         val all = ArrayList<Alert>()
@@ -208,9 +208,9 @@ class RunnerTest {
             all += s.runner.step(set).alerts
             s.advance(61_000)
         }
-        assertEquals(listOf("server_unreachable"), all.map { it.kind })
+        assertEquals("no 90-second server alert any more (d47)", emptyList<String>(), all.map { it.kind })
         s.game.fail = false
-        assertEquals(listOf("server_recovered"), s.runner.step(set).alerts.map { it.kind })
+        assertEquals(emptyList<String>(), s.runner.step(set).alerts.map { it.kind })
     }
 
     @Test

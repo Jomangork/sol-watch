@@ -21,4 +21,6 @@ data class Alert(
     val topic: String,
     /** d37: a 15-minute "this will halt" warning. With the quiet-hours setting "let critical warnings through" on, it keeps its sound at night. */
     val critical: Boolean = false,
+    /** d40: who the alert is about, for the badge: "c:<company name>" or "f:<faction id>" (see [Who]); empty when it names no one in particular. */
+    val who: String = "",
 )

@@ -12,7 +12,14 @@ data class ResearchSnapshot(val known: Set<String>, val job: ResearchJob?, val j
 data class QueuedTech(val id: Long, val techId: String, val createdDay: Double, val reason: String?)
 
 /** Names for tech ids (from `/reference/techs`). Falls back to a tidied id so a name is never missing. */
-class TechNames(private val names: Map<String, String> = emptyMap(), private val days: Map<String, Double> = emptyMap()) {
+class TechNames(
+    private val names: Map<String, String> = emptyMap(), private val days: Map<String, Double> = emptyMap(),
+    /** d22: RP cost (`cost`) and the `effects.researchTime` of each tech, for [ResearchModel]. */
+    private val costs: Map<String, Double> = emptyMap(), val researchTimeEffects: Map<String, Double> = emptyMap(),
+) {
+    /** d22: cost and days of each tech we have both for. */
+    fun techs(): Map<String, ResearchModel.Tech> = costs.mapNotNull { (id, c) -> days[id]?.let { id to ResearchModel.Tech(c, it) } }.toMap()
+
     /** The game's listed research time in game days (`/reference/techs` `days`), before our speed-ups; null when unknown. */
     fun days(techId: String): Double? = days[techId]
 
@@ -69,6 +76,8 @@ object Parsers {
         val arr = JSONObject(referenceTechsJson).optJSONArray("techs") ?: return TechNames()
         val map = HashMap<String, String>()
         val days = HashMap<String, Double>()
+        val costs = HashMap<String, Double>()
+        val effects = HashMap<String, Double>()
         for (i in 0 until arr.length()) {
             val t = arr.optJSONObject(i) ?: continue
             val id = t.optString("id", "")
@@ -76,7 +85,11 @@ object Parsers {
             if (id.isNotEmpty() && name.isNotEmpty()) map[id] = name
             val d = t.optDouble("days", Double.NaN)
             if (id.isNotEmpty() && !d.isNaN() && d > 0) days[id] = d
+            val c = t.optDouble("cost", Double.NaN)
+            if (id.isNotEmpty() && !c.isNaN() && c > 0) costs[id] = c
+            val e = t.optJSONObject("effects")?.optDouble("researchTime", Double.NaN) ?: Double.NaN
+            if (id.isNotEmpty() && !e.isNaN()) effects[id] = e
         }
-        return TechNames(map, days)
+        return TechNames(map, days, costs, effects)
     }
 }

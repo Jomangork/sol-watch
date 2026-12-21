@@ -11,15 +11,15 @@ class D59Test {
     private val clock = GameClock(epochRealMs = 1_800_000_000_000L, epochGameDay = 12_000.0, timeScale = 24.0)
 
     @Test fun capsAreTheKnownOnes() {
-        assertEquals(5.55, StandingPace.cap("wsa"), 0.0)
-        assertEquals(3.92, StandingPace.cap("ueg"), 0.0)
+        assertEquals(5.545177444479562, StandingPace.cap("wsa"), 0.0) // d48: the exact caps (API chat, 10 Dec)
+        assertEquals(3.9233170120469048, StandingPace.cap("ueg"), 0.0)
     }
 
     @Test fun leftIsCapMinusUsedAndAMissingFactionHasUsedNothing() {
         val used = mapOf("wsa" to 4.25, "ueg" to 3.92)
-        assertEquals(1.3, StandingPace.left("wsa", used)!!, 1e-9)
-        assertEquals(5.55, StandingPace.left("zvezda", used)!!, 1e-9)
-        assertEquals(5.55, StandingPace.left("wsa", emptyMap())!!, 1e-9)
+        assertEquals(StandingPace.FACTION_CAP - 4.25, StandingPace.left("wsa", used)!!, 1e-9)
+        assertEquals(StandingPace.FACTION_CAP, StandingPace.left("zvezda", used)!!, 1e-9)
+        assertEquals(StandingPace.FACTION_CAP, StandingPace.left("wsa", emptyMap())!!, 1e-9)
         assertTrue(StandingPace.isMaxed(StandingPace.left("ueg", used)))
     }
 

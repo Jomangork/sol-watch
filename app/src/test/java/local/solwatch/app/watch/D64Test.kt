@@ -9,7 +9,7 @@ import java.time.ZonedDateTime
 /** d43: the score breakdown (operation levels, active craft) and the signed "today" change. */
 class D64Test {
     private val z = ZoneId.of("UTC")
-    private val morning = ZonedDateTime.of(2026, 12, 9, 6, 0, 0, 0, z).toInstant().toEpochMilli()
+    private val morning = ZonedDateTime.of(2026, 12, 9, 11, 0, 0, 0, z).toInstant().toEpochMilli()
     private val h = 3_600_000L
 
     private fun mission(id: Long, company: Long, status: String) = CraftMission(id, company, "c$id", status, "", 0.0, 0.0, 0.0, "", false, "")

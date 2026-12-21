@@ -117,6 +117,9 @@ class WatchService : Service() {
             runner.contractFilter = Graph.contractFilter
             runner.logoNames = { Graph.otherLogos.value.keys }
             runner.onLogos = { Graph.setOtherLogos(applicationContext, it) }
+            runner.onColors = { Graph.setOtherColors(applicationContext, it) }
+            runner.onPirates = { Graph.setPirates(applicationContext, it) }
+            runner.colorsKnown = { Graph.otherColors.value.isNotEmpty() }
             runner.onAllianceName = { name -> if (Graph.allianceName.value != name) Graph.setAllianceName(applicationContext, name) }
             Graph.seenProvider = { runner.seenShapes() }
             val evidence = Graph.evidenceFile ?: local.solwatch.app.watch.EvidenceFile(java.io.File(filesDir, "battle_evidence.txt")).also { Graph.evidenceFile = it }

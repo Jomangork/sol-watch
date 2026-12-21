@@ -52,7 +52,7 @@ data class DashFactionsView(
 enum class Band { RED, ORANGE, GREY, FRIENDLY, TRUSTED, TOP }
 
 /** One line of the standing list: [id] is a faction id or "ueg". */
-data class StandingRow(val id: String, val tag: String, val value: Double, val rank: String, val band: Band, val mark: String = "")
+data class StandingRow(val id: String, val tag: String, val value: Double, val rank: String, val band: Band, val mark: String = "", val shares: Int = 0)
 
 object Dash {
     const val STATE = "dash_factions"
@@ -66,10 +66,10 @@ object Dash {
     /** The order the owner wants: UBN, FMR, UEG, C-7, Morningstar, WSA, Zvezda. */
     val ROW_ORDER = listOf("belt_compact", "mars_republic", "ueg", "concord", "morningstar", "wsa", "zvezda")
 
-    /** Red -50 and lower, orange -0.1 to -49.9, grey 0 to 9.9, light green 10 to 49.9, green 50 and up. */
+    /** Red -50 and lower, orange -10 to -49.9, white (Neutral) -9.9 to 9.9, light green 10 to 49.9, green 50 and up. */
     fun band(v: Double) = when {
         v <= -50.0 -> Band.RED
-        v < 0.0 -> Band.ORANGE
+        v <= -10.0 -> Band.ORANGE
         v < 10.0 -> Band.GREY
         v < 50.0 -> Band.FRIENDLY
         else -> Band.TRUSTED
@@ -85,7 +85,7 @@ object Dash {
         v >= 75 && shares >= 1 -> "Partner"
         v >= 50 -> "Trusted"
         v >= 10 -> "Friendly"
-        v >= 0 -> "Neutral"
+        v > -10 -> "Neutral"
         v > -50 -> "Unfriendly"
         else -> "Hostile"
     }
@@ -100,7 +100,7 @@ object Dash {
      */
     fun standingRows(v: DashFactionsView): List<StandingRow> {
         val factions = v.standing.filter { it.first != "ueg" }.map { (id, value) ->
-            if (id in TAGS) { val r = rank(value, v.shares[id] ?: 0); StandingRow(id, TAGS[id] ?: id, value, r, bandOf(value, r), markOf(r)) }
+            if (id in TAGS) { val r = rank(value, v.shares[id] ?: 0); StandingRow(id, TAGS[id] ?: id, value, r, bandOf(value, r), markOf(r), v.shares[id] ?: 0) }
             else StandingRow(id, id, value, rank(value), band(value))
         }.sortedWith(compareByDescending<StandingRow> { Math.round(it.value) }.thenBy { it.tag.lowercase() })
         val ueg = v.uegStanding?.let { StandingRow("ueg", "UEG", it, v.uegTier?.replaceFirstChar { c -> c.uppercase() } ?: rank(it), band(it)) }

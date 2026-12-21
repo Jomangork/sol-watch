@@ -10,9 +10,9 @@ import java.util.Locale
  * Pure logic, no screen code; the screens pass in the time words.
  */
 object StandingPace {
-    /** The daily caps, in ONE place (they are client constants of the game; both were hit exactly in the log). */
-    const val FACTION_CAP = 5.55
-    const val UEG_CAP = 3.92
+    /** The daily caps, in ONE place. d48: the exact values (API chat, 10 Dec: from the game's own formula, matching the API to every digit; FMR and the UEG were AT the cap). */
+    const val FACTION_CAP = 5.545177444479562
+    const val UEG_CAP = 3.9233170120469048
     const val UEG_ID = "ueg"
 
     /** A read this far above the cap is not believed (the cap may have changed): "left today" is hidden. */
@@ -85,4 +85,12 @@ object StandingPace {
 
     /** The contract-board addition when a faction is maxed: "WSA standing is maxed until 4:03 AM". */
     fun maxedUntil(tag: String, timeText: String) = "$tag standing is maxed until $timeText"
+
+    /** d47: faction id to its "maxed until" sentence for every faction (and the UEG) whose allowance is used up; empty when the read is unknown. */
+    fun maxedNotes(used: Map<String, Double>?, timeText: String): Map<String, String> {
+        if (used == null) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for ((id, tag) in Dash.TAGS + (UEG_ID to "UEG")) if (isMaxed(left(id, used))) out[id] = maxedUntil(tag, timeText)
+        return out
+    }
 }

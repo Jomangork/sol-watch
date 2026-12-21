@@ -219,6 +219,8 @@ object Calendar {
         }
 
         for (y in yard) {
+            // d55: a build waiting for parts has no real ready day (the game's placeholder is far in the future): no "done" entry
+            if (y.waiting || y.readyDay.isNaN() || y.readyDay > 1_000_000.0) continue
             add(
                 "ship${y.kind}:${y.id}", y.readyDay, "ours", "${YardText.noun(y.kind)} done: ${YardText.what(y, unitNames)}",
                 "at ${YardText.where(y, placeNames)}", source = "Fleets check",

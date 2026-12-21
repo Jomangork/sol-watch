@@ -34,7 +34,7 @@ class CombatAlertsTest {
         assertEquals("open space near Jupiter", openSpace("pt:jupiter:1:2:3"))
         assertEquals("in open space near the Sun", placeWhere(deep, emptyMap()))
         assertEquals("at Ganymede base", placeWhere("ganymede/b", mapOf("ganymede/b" to "Ganymede base")))
-        assertEquals("patientia/a stays as it is", "patientia/a", placeText("patientia/a", emptyMap()))
+        assertEquals("a site id with no game name becomes the body name and letter", "Patientia A (asteroid)", placeText("patientia/a", emptyMap()))
     }
 
     @Test fun anAlliedBattleNamesWhoFoughtAndWhatEachSideLostAndIsNotUrgent() {
@@ -48,6 +48,7 @@ class CombatAlertsTest {
             "Ally Co (ally) attacked Maeldel Logistics and Services in open space near the Sun. The attackers lost 9 Corvette; the defenders lost 2 Asat, 1 Cruiser.",
             a[0].text,
         )
+        assertEquals("c:Ally Co\nc:Maeldel Logistics and Services", a[0].who) // d41: attacker first, then defender
     }
 
     @Test fun aBattleWeAreInIsStillUrgentAndSaysUs() {
@@ -69,6 +70,7 @@ class CombatAlertsTest {
         assertEquals(listOf("wreck_ally"), a.map { it.kind })
         assertEquals(Priority.NORMAL, a[0].priority)
         assertEquals("7 Corvette of Ally Co (ally) were wrecked in open space near the Sun (battle 6).", a[0].text)
+        assertEquals("c:Ally Co", a[0].who)
         assertTrue("not again", w.update(map(wrecks = wrecks), ctx(), clock, now).isEmpty())
     }
 

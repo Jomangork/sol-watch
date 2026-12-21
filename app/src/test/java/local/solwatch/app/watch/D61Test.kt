@@ -9,8 +9,11 @@ import org.junit.Test
 class D61Test {
     @Test fun labelsFollowTheStandingBands() {
         assertEquals("Hostile", StandingRank.label(-80.0))
-        assertEquals("Unfriendly", StandingRank.label(-50.0))
-        assertEquals("Unfriendly", StandingRank.label(-10.1))
+        assertEquals("Hostile", StandingRank.label(-50.0))
+        assertEquals("Unfriendly", StandingRank.label(-49.99))
+        assertEquals("Unfriendly", StandingRank.label(-10.0))
+        assertEquals("Neutral", StandingRank.label(-9.99))
+        assertEquals("Neutral", StandingRank.label(-6.0))
         assertEquals("Neutral", StandingRank.label(0.0))
         assertEquals("Friendly", StandingRank.label(10.0))
         assertEquals("Friendly", StandingRank.label(49.9))
@@ -52,8 +55,8 @@ class D61Test {
     }
 
     @Test fun usedTextNeedsAUsableRead() {
-        assertEquals("2.6/5.6", StandingRank.usedText("wsa", mapOf("wsa" to 2.6)))
-        assertEquals("0.0/5.6", StandingRank.usedText("wsa", emptyMap()))
+        assertEquals("2.6/5.5", StandingRank.usedText("wsa", mapOf("wsa" to 2.6)))
+        assertEquals("0.0/5.5", StandingRank.usedText("wsa", emptyMap()))
         assertEquals("3.9/3.9", StandingRank.usedText("ueg", mapOf("ueg" to 3.92)))
         assertNull(StandingRank.usedText("wsa", mapOf("wsa" to 6.5))) // over the cap
         assertNull(StandingRank.usedText("wsa", null))

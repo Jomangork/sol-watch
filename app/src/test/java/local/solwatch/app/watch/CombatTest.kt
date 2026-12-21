@@ -34,7 +34,7 @@ class CombatTest {
         assertEquals("incoming_fleet", a[0].kind)
         assertEquals(Priority.URGENT, a[0].priority)
         assertEquals("Combat", a[0].topic)
-        assertEquals("Rival Co is sending 2 Cruiser from callisto/b to our Ganymede base. Arrives in 3 h 30 min.", a[0].text)
+        assertEquals("Rival Co is sending 2 Cruiser, 1 mining ship from Callisto B (moon of Jupiter) to our Ganymede base. Arrives in 3 h 30 min.", a[0].text)
         assertTrue("not twice", w.update(map(move(1, 51, "ganymede/b")), ctx(), clock, now + 60_000).isEmpty())
     }
 
@@ -44,7 +44,7 @@ class CombatTest {
         w.update(map(move(1, 51, "ganymede/b")), ctx(), clock, now)
         val a = w.update(map(move(1, 51, "luna/a", extra = ""","turnedFrom":"ganymede/b"""")), ctx(marked = true), clock, now + 60_000)
         assertEquals(1, a.size)
-        assertTrue(a[0].text, a[0].text.contains("has diverted 2 Cruiser (was heading for Ganymede base) to our luna/a"))
+        assertTrue(a[0].text, a[0].text.contains("has diverted 2 Cruiser, 1 mining ship (was heading for Ganymede base) to our luna/a"))
     }
 
     @Test

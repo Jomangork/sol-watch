@@ -43,6 +43,7 @@ object Seizure {
                 "Your alliance's $what$where was seized by $by.$current$deadline",
                 if (seizedDay.isNaN()) (clock?.gameDayAt(nowMs) ?: 0.0) else seizedDay, nowMs,
                 "seized:$id:${if (seizedDay.isNaN()) 0 else seizedDay.toLong()}", "alliance check", "Politics",
+                who = Who.company(s.optString("byName", "")),
             )
         }
         return out

@@ -311,7 +311,7 @@ internal fun HistoryDaysCard() {
                     FilterChip(selected = days == d, onClick = { Graph.setHistoryDays(context, d) }, label = { Text("$d d") })
                 }
             }
-            Text("Older alerts are removed. Silent and None alerts are kept too, so you can always look back.", style = MaterialTheme.typography.bodySmall)
+            Text("Older alerts are removed. Silent and None alerts are kept too, so you can always look back. The Alerts tab and the Home Recent alerts card read from this history.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

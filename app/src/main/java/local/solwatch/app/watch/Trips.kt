@@ -120,7 +120,7 @@ class TripWatcher(private val fleet: Boolean, private val soonMinutes: Int = 30)
             }
             if (soonDue && !soonSent && msLeft != null && msLeft in 1..soonMs) {
                 soonSent = true
-                out += if (fleet) alert("fleet_soon", "Our fleet lands at ${t.toName} soon", "${t.label}. About ${TimeSpan.words(msLeft)} to go.", "fleet:${t.key}:soon:${t.arriveDay?.toLong()}")
+                out += if (fleet) alert("fleet_soon", "Our fleet ${if (openSpaceName(t.toName)) "reaches" else "lands at"} ${t.toName} soon${climbEnd(t.label, t.toName)}", "${t.label}. About ${TimeSpan.words(msLeft)} to go.", "fleet:${t.key}:soon:${t.arriveDay?.toLong()}")
                 else alert("elevator_soon", "Elevator cargo arrives soon", "${t.label}. About ${TimeSpan.words(msLeft)} to go.", "elevator:${t.key}:soon:${t.arriveDay?.toLong()}")
             }
             saved[t.key] = Saved(t.label, t.toName, t.arriveDay, soonDue, soonSent)
@@ -132,7 +132,7 @@ class TripWatcher(private val fleet: Boolean, private val soonMinutes: Int = 30)
             if (key in present) continue
             val arrive = s.arrive
             if (arrive != null && arrive <= gameNow + 0.05) {
-                out += if (fleet) alert("fleet_landed", "Our fleet landed at ${s.to}", "${s.label}.", "fleet:$key:landed")
+                out += if (fleet) alert("fleet_landed", "Our fleet ${if (openSpaceName(s.to)) "reached" else "landed at"} ${s.to}${climbEnd(s.label, s.to)}", "${s.label}.", "fleet:$key:landed")
                 else alert("elevator_arrived", "Elevator cargo arrived", "${s.label}.", "elevator:$key:arrived")
             }
             it.remove()
@@ -140,6 +140,12 @@ class TripWatcher(private val fleet: Boolean, private val soonMinutes: Int = 30)
         seeded = true
         return out
     }
+
+    /** d27: a destination in open space ("open space near the Sun") is reached, not landed at. */
+    private fun openSpaceName(n: String) = n.startsWith("open space")
+
+    /** d27: the seed ship's first stretch ends at a point in open space; say that it is the end of the climb-out. */
+    private fun climbEnd(label: String, to: String) = if (openSpaceName(to) && label.contains("seed ship", ignoreCase = true)) " (end of the climb-out)" else ""
 
     private fun changed(a: Double?, b: Double?): Boolean = a != null && b != null && kotlin.math.abs(a - b) > 0.05
 

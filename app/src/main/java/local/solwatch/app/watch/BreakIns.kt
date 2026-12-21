@@ -114,7 +114,7 @@ class BreakInWatch(private val store: Store? = null) {
             if (seeded && before != null && before == 0 && t > 0) {
                 out += Alert(
                     "breakin_tries", Priority.LOW, "Break-in tries are back",
-                    "You have $t break-in ${if (t == 1) "try" else "tries"} left.${if (b.lockouts.any { it.untilDay > day }) " A station lockout is still running (see the Timeline)." else ""}",
+                    "You have $t break-in ${if (t == 1) "try" else "tries"} left.${if (b.lockouts.any { it.untilDay > day }) " A station lockout is still running (see Alerts)." else ""}",
                     day, nowMs, "breakin_tries:${day.toInt()}", "research check", "Research",
                 )
             }

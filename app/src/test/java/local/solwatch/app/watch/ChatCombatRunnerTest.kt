@@ -94,7 +94,7 @@ class ChatCombatRunnerTest {
         val s = setup(w)
         val first = s.runner.step(mapSet)
         assertEquals(listOf("incoming_fleet"), first.alerts.map { it.kind })
-        assertTrue(first.alerts[0].text, first.alerts[0].text.contains("Company #51 is sending 2 Cruiser from callisto/b to our Ganymede base"))
+        assertTrue(first.alerts[0].text, first.alerts[0].text.contains("Company #51 is sending 2 Cruiser from Callisto B (moon of Jupiter) to our Ganymede base"))
         assertEquals(setOf("/clock", "/me", "/alliance", "/discoveries", "/ueg", "/fleets", "/companies", "/reference/military", "/reference/places", "/company", "/fleets/map"), s.paths().toSet())
         val before = s.paths().size
         s.advance(31_000)

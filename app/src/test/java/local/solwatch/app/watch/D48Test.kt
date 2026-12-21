@@ -8,7 +8,7 @@ import org.junit.Test
 class D48Test {
     private val clock = GameClock(epochRealMs = 1_800_000_000_000L, epochGameDay = 12_590.0, timeScale = 24.0)
 
-    // shapes copied from the 7 Dec /factions sample (MiniTestPC)
+    // shapes copied from the 7 Dec /factions sample (the API host)
     private val body = """{"standing":{"zvezda":13.0},"projects":[],"terraform":[],"ambitions":[
         {"id":1,"factionId":"wsa","bodyId":"europa","name":"Europa Ice Works","endsDay":12922,"status":"done",
          "stages":[{"stage":"survey","done":false},{"stage":"claim","done":true}]},

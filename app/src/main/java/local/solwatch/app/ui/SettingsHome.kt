@@ -37,9 +37,10 @@ private enum class Page(val title: String, val parent: Page?) {
     LEVELS("Levels by category", NOTIFY),
     MYALERTS("My alerts", NOTIFY),
     CHECKS("Checks", HOME),
-    WIDGET("Widget", HOME),
-    HOMELAYOUT("Home layout", HOME),
+    WIDGET("Phone widget", HOME),
+    HOMELAYOUT("Home tab", HOME),
     DATA("Data", HOME),
+    DEV("DEV", HOME), // dev build only: mock-ups with fake data
 }
 
 /** A Settings page: a Back button, the title, then the page's items. The system Back button works too. */
@@ -103,6 +104,9 @@ fun SettingsScreen(padding: PaddingValues, startPage: String? = null, onStartPag
         Page.HOMELAYOUT -> SettingsPage(padding, current.title, up) {
             item { HomeLayoutCard() }
         }
+        Page.DEV -> SettingsPage(padding, current.title, up) {
+            item { DevLabCard() }
+        }
         Page.DATA -> SettingsPage(padding, current.title, up) {
             item { UpdatesCard() }
             item { HistoryDaysCard() }
@@ -160,10 +164,10 @@ private fun SettingsHome(padding: PaddingValues, open: (Page) -> Unit) {
             if (quiet.enabled) "Quiet ${TimeText.minuteOfDay(quiet.startMin)} to ${TimeText.minuteOfDay(quiet.endMin)}" else "Quiet hours off",
         ),
         Triple(Page.CHECKS, "Checks", "Wi-Fi: ${(network.wifi.preset?.name?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "Custom")}"),
-        Triple(Page.WIDGET, "Widget", "Preview, blocks to show, logo ${if (widget.showLogo) "on" else "off"}"),
-        Triple(Page.HOMELAYOUT, "Home layout", "Order and hide the cards on the Home tab"),
+        Triple(Page.WIDGET, "Phone widget", "Preview, blocks to show, logo ${if (widget.showLogo) "on" else "off"}"),
+        Triple(Page.HOMELAYOUT, "Home tab", "Cards, their order, and the Recent alerts count"),
         Triple(Page.DATA, "Data", "History kept $days days"),
-    )
+    ) + (if (local.solwatch.app.BuildConfig.DEV) listOf(Triple(Page.DEV, "DEV", "Mock-ups and ideas with fake data (this build only)")) else emptyList())
     TopList(padding) {
         item { Text("Settings", style = MaterialTheme.typography.headlineMedium) }
         rows.forEach { (page, title, summary) ->

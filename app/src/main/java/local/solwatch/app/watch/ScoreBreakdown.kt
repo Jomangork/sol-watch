@@ -7,7 +7,7 @@ import java.time.ZoneId
 /**
  * d43: what moved our score today. PROVEN rules (API chat, 9 Dec): the score is 5 per operation level and 5 per active craft (plus
  * kinds we do not count); fleet ships and brand-new sites add 0; the score can fall. We keep the two counts at the first read of the
- * local day (the same day as [ScoreDay], so the numbers match the "+N today" next to it) and say which of them moved.
+ * board day (the same day as [ScoreDay], so the numbers match the "+N today" next to it) and say which of them moved.
  * Pure logic; the Runner saves the state, Home shows [text].
  */
 object ScoreBreakdown {
@@ -25,7 +25,8 @@ object ScoreBreakdown {
     fun activeCraft(missions: List<CraftMission>, myId: Long?): Int? =
         if (myId == null) null else missions.count { it.companyId == myId && it.status == "active" }
 
-    private fun dayOf(nowMs: Long, zone: ZoneId) = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().toString()
+    @Suppress("UNUSED_PARAMETER")
+    private fun dayOf(nowMs: Long, zone: ZoneId) = BoardDay.key(nowMs) // d48: the board day, not the local day
 
     /**
      * The new state after reading [op] and/or [craft] (null = not read this time) at [nowMs]. A new local day starts empty, so each

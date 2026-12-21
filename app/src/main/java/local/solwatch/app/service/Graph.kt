@@ -81,6 +81,8 @@ object Graph {
 
     /** A tap on a widget block or a Home card asks the app to open a place (see `watch/TabRoute.kt`), maybe with a topic. */
     val deepLink = mutableStateOf<local.solwatch.app.watch.Route?>(null)
+    /** d13 (dev build): a place id the Map tab should fly to and open (set by a Home card, cleared by the Map tab). */
+    val mapTarget = mutableStateOf<String?>(null)
     /** d36: the keys of the alert(s) whose full text is open (set by a notification, a Timeline or Home row or the widget; MainActivity shows the dialog and sets it back to null). */
     val alertView = mutableStateOf<List<String>?>(null)
     /** Set by a route that opens the Timeline: its view and chip, with the search cleared. The Timeline screen takes it and sets it back to null. */
@@ -180,6 +182,10 @@ object Graph {
         private set
     /** Logos of other companies by name (empty text = looked, none), for chat lines. Kept in the store, not in the settings backup. */
     val otherLogos = mutableStateOf<Map<String, String>>(emptyMap())
+    /** d39: other companies' colours by name ("#rrggbb"), read with the logos, for the who badge. */
+    val otherColors = mutableStateOf<Map<String, String>>(emptyMap())
+    /** d54: names of the pirate bands (`kind` "pirate"), for the band badge. */
+    val pirates = mutableStateOf<Set<String>>(emptySet())
     /** Our alliance's name as the game last gave it (read with the logos); null until the first logo update. */
     val allianceName = mutableStateOf<String?>(null)
 
@@ -269,6 +275,8 @@ object Graph {
         updatesOnState.value = updatesOn
         updateInfo = UpdateState.fromJson(runCatching { it.loadState("update_info") }.getOrNull())
         otherLogos.value = runCatching { it.loadState("other_logos")?.let { j -> JSONObject(j).let { o -> o.keys().asSequence().associateWith { k -> o.optString(k) } } } }.getOrNull() ?: emptyMap()
+        otherColors.value = runCatching { it.loadState("other_colors")?.let { j -> JSONObject(j).let { o -> o.keys().asSequence().associateWith { k -> o.optString(k) } } } }.getOrNull() ?: emptyMap()
+        pirates.value = runCatching { it.loadState("pirates")?.let { j -> org.json.JSONArray(j).let { a -> (0 until a.length()).map { i -> a.optString(i) }.toSet() } } }.getOrNull() ?: emptySet()
         allianceName.value = runCatching { it.loadState("alliance_name") }.getOrNull()?.takeIf { n -> n.isNotBlank() }
         updateInfoState.value = updateInfo
         myRulesState.value = myRules
@@ -405,9 +413,23 @@ object Graph {
 
     /** Adds the logos read from the game (new names are added, known ones refreshed) and saves them. */
     fun setOtherLogos(context: Context, fresh: Map<String, String>) {
-        val merged = otherLogos.value + fresh
+        // a company with no logo of its own (a player navy) keeps the alliance logo saved for it: an empty entry never replaces a real one
+        val merged = otherLogos.value + fresh.filter { (k, v) -> v.isNotEmpty() || otherLogos.value[k].isNullOrEmpty() }
         otherLogos.value = merged
         runCatching { store(context).saveState("other_logos", JSONObject(merged).toString()) }
+    }
+
+    /** d54: saves the pirate band names read from the game (a band the game no longer lists is dropped). */
+    fun setPirates(context: Context, names: Set<String>) {
+        pirates.value = names
+        runCatching { store(context).saveState("pirates", org.json.JSONArray(names.toList()).toString()) }
+    }
+
+    /** d39: adds the company colours read from the game (known ones refreshed) and saves them. */
+    fun setOtherColors(context: Context, fresh: Map<String, String>) {
+        val merged = otherColors.value + fresh
+        otherColors.value = merged
+        runCatching { store(context).saveState("other_colors", JSONObject(merged).toString()) }
     }
 
     fun setMyRules(context: Context, rules: List<MyRule>) {

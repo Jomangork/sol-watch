@@ -38,18 +38,19 @@ class D32Test {
         s.game.fail = true
         val r = runner(s)
         val start = s.rig.time.now
-        var alertAt = -1L
+        var problemAt = -1L
         val kinds = ArrayList<String>()
         repeat(14) {
-            r.step(set).alerts.forEach { kinds += it.kind; if (it.kind == "server_unreachable") alertAt = s.rig.time.now }
-            if (alertAt < 0) assertNull("no verdict before the alert", r.connectionProblem())
+            r.step(set).alerts.forEach { kinds += it.kind }
+            if (problemAt < 0 && r.connectionProblem() != null) problemAt = s.rig.time.now
+            if (problemAt < 0) assertNull("no verdict before the hold", r.connectionProblem())
             s.advance(30_000)
         }
-        assertEquals(listOf("server_unreachable"), kinds)
-        assertTrue("held at least the hold time: ${alertAt - start}", alertAt - start >= ConnectionState.HOLD_MS)
+        assertEquals("d47: the verdict is kept for the screen but no alert is sent", emptyList<String>(), kinds)
+        assertTrue("held at least the hold time: ${problemAt - start}", problemAt - start >= ConnectionState.HOLD_MS)
         assertFalse(r.connectionProblem()!!.phone)
         s.game.fail = false
-        assertEquals(listOf("server_recovered"), r.step(set).alerts.map { it.kind })
+        assertEquals(emptyList<String>(), r.step(set).alerts.map { it.kind })
         assertNull(r.connectionProblem())
     }
 

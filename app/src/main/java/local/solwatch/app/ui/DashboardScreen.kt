@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.ui.res.painterResource
@@ -71,7 +72,7 @@ private val TAG_COLORS = mapOf(
 private val BAR = Color(0xFFE6CF63)
 private val DARK = Color(0xFF14181F)
 private fun bandColor(b: Band) = when (b) {
-    Band.RED -> Color(0xFFE5534B); Band.ORANGE -> Color(0xFFF0932B); Band.GREY -> Color(0xFF9AA3AF)
+    Band.RED -> Color(0xFFE5534B); Band.ORANGE -> Color(0xFFF0932B); Band.GREY -> Color(0xFFF2F4F7)
     Band.FRIENDLY -> Color(0xFF93DDAE); Band.TRUSTED -> Color(0xFF4CC38A); Band.TOP -> Color(0xFF1F8F5F)
 }
 
@@ -86,17 +87,17 @@ private fun moneyFine(millions: Double): String = when {
     else -> String.format(Locale.ROOT, "$%.0fM", millions)
 }
 
-/** The faction icons (original artwork from the icon chat, in design/faction-icons); a faction without one shows its text tag. */
-private val FACTION_ICONS = mapOf(
-    "belt_compact" to R.drawable.ic_faction_belt_compact, "mars_republic" to R.drawable.ic_faction_mars_republic,
-    "concord" to R.drawable.ic_faction_concord, "morningstar" to R.drawable.ic_faction_morningstar,
-    "wsa" to R.drawable.ic_faction_wsa, "zvezda" to R.drawable.ic_faction_zvezda, "ueg" to R.drawable.ic_faction_ueg,
+/** d54: the game's own faction emblems (a dark disc with a ring in the faction's colour, taken from the game client; design/faction-emblems/game-factions); a faction without one shows its text tag. */
+internal val FACTION_ICONS = mapOf(
+    "belt_compact" to R.drawable.ic_gfaction_belt_compact, "mars_republic" to R.drawable.ic_gfaction_mars_republic,
+    "concord" to R.drawable.ic_gfaction_concord, "morningstar" to R.drawable.ic_gfaction_morningstar,
+    "wsa" to R.drawable.ic_gfaction_wsa, "zvezda" to R.drawable.ic_gfaction_zvezda, "ueg" to R.drawable.ic_gfaction_ueg,
 )
 
 @Composable
 private fun FactionIcon(id: String, tag: String, tint: Color, size: androidx.compose.ui.unit.Dp) {
     val res = FACTION_ICONS[id]
-    if (res != null) Icon(painterResource(res), contentDescription = tag, tint = tint, modifier = Modifier.size(size))
+    if (res != null) androidx.compose.foundation.Image(painterResource(res), contentDescription = tag, modifier = Modifier.size(size))
     else Text(tag, color = tint, style = MaterialTheme.typography.labelMedium)
 }
 
@@ -105,18 +106,20 @@ private fun FactionIcon(id: String, tag: String, tint: Color, size: androidx.com
  * The game's faction colours are pale, so on the light disc they are darkened enough to read.
  */
 @Composable
-private fun FactionBadge(id: String, tag: String) {
+internal fun FactionBadge(id: String, tag: String, size: androidx.compose.ui.unit.Dp = BADGE) {
+    // d54: the game's emblem brings its own dark disc and coloured ring, so it is drawn as it is on both themes
+    if (FACTION_ICONS.containsKey(id)) { FactionIcon(id, tag, Color.Unspecified, size); return }
     val light = MaterialTheme.colorScheme.background.luminance() >= 0.5f
     val base = TAG_COLORS[id] ?: MaterialTheme.colorScheme.onSurface
     val tint = if (light) lerp(base, Color.Black, 0.45f) else base
-    Box(Modifier.size(BADGE).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
-        FactionIcon(id, tag, tint, 17.dp)
+    Box(Modifier.size(size).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
+        FactionIcon(id, tag, tint, size * 17 / 24)
     }
 }
 private val BADGE = 24.dp
 
 /**
- * A number chip in the band colour (red -50 and lower, orange below 0, grey 0 to 9.9, light green 10 to 49.9, green 50 and up, dark green
+ * A number chip in the band colour (red -50 and lower, orange -10 to -49.9, white (Neutral) -9.9 to 9.9, light green 10 to 49.9, green 50 and up, dark green
  * for Partner and Paragon, which also carry a star). In the dark theme the chips on the closed card are muted: a tinted fill with a
  * thin outline, so seven of them do not glow and run together.
  */
@@ -130,12 +133,13 @@ private fun NumberChip(r: StandingRow, withTag: Boolean = false, width: androidx
         else -> DARK
     }
     val shape = RoundedCornerShape(6.dp)
-    val base = if (muted) Modifier.background(color.copy(alpha = 0.20f), shape).border(1.dp, color.copy(alpha = 0.85f), shape) else Modifier.background(color, shape)
-    // d38: a thin line along the bottom edge, in the chip's own text colour, when the faction's daily standing is maxed (no extra height)
-    val marked = if (maxed) base.drawBehind {
-        val y = size.height - 1.5.dp.toPx()
-        drawLine(ink, Offset(5.dp.toPx(), y), Offset(size.width - 5.dp.toPx(), y), strokeWidth = 1.5.dp.toPx())
-    } else base
+    // d46: a maxed faction (nothing more to earn today) loses its outline (dark theme) or gets a paler fill (light theme); no underline any more
+    val marked = when {
+        muted && maxed -> Modifier.background(color.copy(alpha = 0.20f), shape)
+        muted -> Modifier.background(color.copy(alpha = 0.20f), shape).border(1.dp, color.copy(alpha = 0.85f), shape)
+        maxed -> Modifier.background(color.copy(alpha = 0.45f), shape)
+        else -> Modifier.background(color, shape)
+    }
     // every chip the same width (the widest one's), contents centred, so the chips line up whatever they hold
     Row(
         (if (width != null) marked.width(width) else marked).padding(start = if (withTag) 3.dp else 7.dp, end = 7.dp, top = if (withTag) 1.dp else 2.dp, bottom = if (withTag) 1.dp else 2.dp),
@@ -163,24 +167,51 @@ private fun DashCard(
     id: String, title: String, summary: String, bar: Float? = null, alert: Boolean = false, modifier: Modifier = Modifier.fillMaxWidth(),
     onOpen: (() -> Unit)? = null, summaryContent: (@Composable () -> Unit)? = null, hideSummaryWhenOpen: Boolean = false, details: (@Composable () -> Unit)? = null,
     titleExtra: String? = null,
+    /** d24: a small icon right after the title (the Research flask), its colour, and "until 10:02" shown after the title extra while a solar flare lasts. */
+    titleIcon: Int? = null, titleIconTint: Color = Color.Unspecified, flareUntil: String? = null,
     /** d31: the open state lives outside (details shown elsewhere, full width); the card only shows the arrow and calls [onOpen]. */
     expanded: Boolean? = null,
     /** d43: a small link at the right end of the title line (before the arrow), shown only while the card is open. */
     titleAction: (@Composable () -> Unit)? = null,
+    /** d9: nothing to show: the card shrinks to one line (title and the short text), in its place. */
+    oneLine: Boolean = false,
 ) {
     var open by rememberSaveable(id) { mutableStateOf(false) }
     val colors = if (alert) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer) else CardDefaults.cardColors()
     val tap: (() -> Unit)? = onOpen ?: details?.let { { open = !open } }
+    if (oneLine) {
+        // wrapContentHeight: next to a taller half-width card this one keeps its one-line height (top aligned) instead of stretching
+        Card(modifier = modifier.wrapContentHeight(Alignment.Top).let { if (onOpen != null) it.clickable { onOpen() } else it }, colors = colors) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Text("  \u00B7  $summary", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+        }
+        return
+    }
     Card(modifier = modifier.let { if (tap != null) it.clickable { tap() } else it }, colors = colors) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = if (titleExtra == null) Modifier.weight(1f) else Modifier)
-                if (titleExtra != null) Text("  $titleExtra", style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.weight(1f))
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = if (alert) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.primary, modifier = if (titleExtra == null) Modifier.weight(1f) else Modifier)
+                if (titleIcon != null) Icon(painterResource(titleIcon), contentDescription = null, tint = titleIconTint, modifier = Modifier.padding(start = 4.dp).size(18.dp))
+                if (flareUntil == null) {
+                    if (titleExtra != null) Text("  $titleExtra", style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.weight(1f))
+                } else {
+                    // d24: "0 RP +880/day [sun] until 10:02"; when that does not fit on one line the time goes and the sun stays (the owner, 15 Dec 2026)
+                    var timeFits by remember(flareUntil) { mutableStateOf(true) }
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        if (titleExtra != null) Text("  $titleExtra", style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false,
+                            modifier = Modifier.weight(1f, fill = false), onTextLayout = { if (it.hasVisualOverflow) timeFits = false })
+                        Icon(painterResource(R.drawable.ic_flare_sun), contentDescription = "Solar flare", tint = readable(FLARE_ORANGE), modifier = Modifier.padding(start = 6.dp).size(16.dp))
+                        if (timeFits) Text(" $flareUntil", style = MaterialTheme.typography.bodyMedium, color = readable(FLARE_ORANGE), maxLines = 1, softWrap = false)
+                        Spacer(Modifier.weight(1f, fill = false))
+                    }
+                }
                 if (open && titleAction != null) titleAction()
                 if (details != null) Text(if (open) "\u25B4" else "\u25BE", modifier = Modifier.clickable { open = !open }.padding(horizontal = 10.dp, vertical = 2.dp), style = MaterialTheme.typography.titleMedium)
                 else if (expanded != null) Text(if (expanded) "\u25B4" else "\u25BE", modifier = Modifier.clickable { onOpen?.invoke() }.padding(horizontal = 10.dp, vertical = 2.dp), style = MaterialTheme.typography.titleMedium)
             }
-            if (summaryContent != null) { if (!(open && hideSummaryWhenOpen)) summaryContent() } else Text(summary, style = MaterialTheme.typography.bodyMedium)
+            if (summaryContent != null) { if (!(open && hideSummaryWhenOpen)) summaryContent() } else if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodyMedium)
             if (bar != null) LinearProgressIndicator(progress = { bar.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
             if (open && details != null) { Spacer(Modifier.size(2.dp)); details() }
         }
@@ -292,20 +323,22 @@ private fun StandingTable(
     open: Set<String> = emptySet(), change: (Set<String>) -> Unit = {},
 ) {
     val w = chipWidth(rows, withIcon = false)
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    // d47: no gap between the rows: the space is padding INSIDE each tappable row, so a tap between two rows opens or closes one of them
+    // instead of falling through to the card (which collapsed the whole Factions card)
+    Column {
         rows.forEach { r ->
             val isOpen = r.id in open
-            Column(Modifier.fillMaxWidth().clickable { change(if (isOpen) open - r.id else open + r.id) }) {
+            Column(Modifier.fillMaxWidth().clickable { change(if (isOpen) open - r.id else open + r.id) }.padding(vertical = 2.5.dp)) {
                 // d40: fixed columns "faction | project symbols | used/cap | standing | arrow"; when the row is too narrow the symbols go first, nothing wraps
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val showMarks = maxWidth >= 122.dp + 64.dp + 72.dp + w + 32.dp
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.width(122.dp)) { FactionPill(r) }
                         val marks = if (ex == null) "" else local.solwatch.app.watch.StandingRank.symbols(marksFor(r.id, ex))
-                        val used = local.solwatch.app.watch.StandingRank.usedText(r.id, pace)
+                        val rawLeft = local.solwatch.app.watch.StandingPace.left(r.id, pace)
                         if (showMarks && !isOpen) Text(marks, style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false, modifier = Modifier.width(64.dp).padding(start = 6.dp))
-                        // d40: closed = used/cap; open = what is left today and about what it adds (the body no longer repeats it)
-                        val head = if (isOpen) local.solwatch.app.watch.StandingRank.leftHead(r.id, local.solwatch.app.watch.StandingPace.left(r.id, pace), r.value) else used
+                        // d46: one number, what is left today: closed = "3.9 left" / "maxed today"; open = the same plus about what it adds
+                        val head = if (isOpen) local.solwatch.app.watch.StandingRank.leftHead(r.id, rawLeft, r.value) else local.solwatch.app.watch.StandingRank.leftShort(rawLeft)
                         Text(head ?: "", style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f).padding(start = 6.dp, end = 8.dp))
                         NumberChip(r, width = w)
                         Text(if (isOpen) "\u25BE" else "\u25B8", Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.bodyMedium)
@@ -313,9 +346,16 @@ private fun StandingTable(
                 }
                 if (isOpen) {
                     Column(Modifier.padding(start = 8.dp, top = 3.dp, bottom = 3.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(local.solwatch.app.watch.StandingRank.rankLine(r.id, r.rank, r.mark, r.value), style = MaterialTheme.typography.bodyMedium)
-                        local.solwatch.app.watch.StandingRank.nextStep(r.id, r.value)?.let {
-                            Text("Next rank: $it", style = MaterialTheme.typography.bodyMedium)
+                        // d32 (the owner): the rank word on the left; on the same line, right-aligned, "Next rank" (below Trusted) or what Partner and
+                        // Paragon still need (Trusted and up). The two never both apply, so one slot serves both.
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(local.solwatch.app.watch.StandingRank.rankLine(r.id, r.rank, r.mark, r.value), style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false)
+                            val right = local.solwatch.app.watch.StandingRank.nextStep(r.id, r.value)?.let { "Next rank: $it" }
+                                ?: local.solwatch.app.watch.StandingRank.shareSteps(r.id, r.value, r.shares)
+                            Text(
+                                right ?: "", style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                                modifier = Modifier.weight(1f).padding(start = 8.dp, end = 8.dp),
+                            )
                         }
                         // d28-d30: what the faction is working on, each kind with its own symbol
                         if (ex != null) androidx.compose.runtime.CompositionLocalProvider(LocalExtrasIndent provides 0.dp) { ExtrasFor(r.id, ex, nowMs) }
@@ -324,7 +364,7 @@ private fun StandingTable(
             }
         }
         if (ex != null) ExtrasLegend(ex)
-        if (pace != null && rows.any { it.id in open }) Text(local.solwatch.app.watch.StandingRank.HEAD_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (pace != null && rows.any { it.id in open }) Text(local.solwatch.app.watch.StandingRank.HEAD_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         if (resetMs != null) {
             val dist = TimeText.dayDistance(resetMs, nowMs)
             Text(
@@ -424,11 +464,17 @@ private fun ProjectLine(p: local.solwatch.app.watch.ProjectView) {
     }
 }
 
+internal val FLARE_ORANGE = Color(0xFFFF9800)
+
+/** d55: an amber, orange or green that reads on the dark theme is darkened on the light one (it was about 2:1 on a light card). */
+@Composable
+internal fun readable(c: Color): Color = if (MaterialTheme.colorScheme.background.luminance() >= 0.5f) lerp(c, Color.Black, 0.45f) else c
+
 @Composable
 private fun ResearchRow(name: String, doneMs: Long?, progress: Double?, nowMs: Long) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row {
-            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text(doneMs?.let { TimeText.smart(it, nowMs) } ?: "", style = MaterialTheme.typography.bodyMedium)
         }
         if (progress != null) LinearProgressIndicator(progress = { progress.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
@@ -530,7 +576,7 @@ private fun MoneyDetails(g: local.solwatch.app.watch.Glance, deal: local.solwatc
 }
 
 @Composable
-fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup: () -> Unit) {
+fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup: () -> Unit, onShowOnMap: ((String) -> Unit)? = null, onOpenIntel: (() -> Unit)? = null) {
     val context = LocalContext.current
     val g by Graph.glance
     val running by Graph.running
@@ -542,6 +588,8 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
     var uegProjects by remember { mutableStateOf<List<local.solwatch.app.watch.UegProjectView>>(emptyList()) }
     var recent by remember { mutableStateOf<List<local.solwatch.app.watch.StoredAlert>>(emptyList()) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var shipCard by remember { mutableStateOf<List<local.solwatch.app.watch.CardPlace>?>(null) }
+    var intelView by remember { mutableStateOf<local.solwatch.app.watch.IntelView?>(null) }
     var fightMs by remember { mutableStateOf<Long?>(null) }
     var layout by remember { mutableStateOf(local.solwatch.app.watch.DashLayout.default()) }
     var glanceJson by remember { mutableStateOf<String?>(null) }
@@ -576,7 +624,9 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
         nowMs = System.currentTimeMillis()
         view = withContext(Dispatchers.IO) { Dash.parse(Graph.store(context).loadState(Dash.STATE)) }
         uegProjects = withContext(Dispatchers.IO) { runCatching { local.solwatch.app.watch.UegProjects.parse(Graph.store(context).loadState(local.solwatch.app.watch.UegProjects.STATE)) }.getOrDefault(emptyList()) }
-        recent = withContext(Dispatchers.IO) { Graph.store(context).recentAlerts(3) }
+        if (local.solwatch.app.BuildConfig.DEV) intelView = withContext(Dispatchers.IO) { runCatching { local.solwatch.app.watch.Intel.parse(Graph.store(context).loadState(local.solwatch.app.watch.Intel.STATE)) }.getOrNull() }
+        recent = withContext(Dispatchers.IO) { Graph.store(context).recentAlerts(local.solwatch.app.watch.RecentCount.CHOICES.last()) }
+        shipCard = withContext(Dispatchers.IO) { runCatching { local.solwatch.app.watch.YardCard.parse(Graph.store(context).loadState(local.solwatch.app.watch.YardCard.STATE)) }.getOrNull() }
         taxDeal = withContext(Dispatchers.IO) { runCatching { local.solwatch.app.watch.TaxDeal.parse(Graph.store(context).loadState(local.solwatch.app.watch.TaxDeal.STATE)) }.getOrNull() }
         policies = withContext(Dispatchers.IO) { runCatching { local.solwatch.app.watch.PolicyWatcher.viewOf(Graph.store(context).loadState(local.solwatch.app.watch.Runner.STATE_POLICIES)) }.getOrNull() }
         rates = withContext(Dispatchers.IO) { runCatching { local.solwatch.app.watch.MoneyRates.parse(Graph.store(context).loadState(local.solwatch.app.watch.MoneyRates.STATE)) }.getOrNull() }
@@ -585,6 +635,7 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
         }
     }
 
+    HomePullRefresh {
     TopList(padding) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -615,6 +666,11 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
                 LogoImage(local.solwatch.app.service.Logos.ALLIANCE, 44.dp)
             }
         }
+        // d22: when the watcher last checked the game, so an old figure is easy to spot (pull down to check now)
+        status?.lastStepWallMs?.let { at -> item(key = "checkedat") {
+            Text("Checked ${TimeText.smart(at, nowMs)}  \u00B7  pull down to refresh", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        } }
         if (statusOpen) item(key = "statusline") { // a stop or an outage already shows in the warning strip below
             // d34: app and game version, since when and on which settings, the last check with a day's reads, quiet hours
             val now = System.currentTimeMillis()
@@ -657,23 +713,24 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
             }
         }
 
-        cards["needs"] = {
-            item {
-                val n = g.attention.size
-                DashCard(
-                    "needs", "Needs you now",
-                    when {
-                        g.offline != null -> "Can't tell right now: the phone or the game is not answering."
-                        reading -> readingText
-                        n == 0 -> "Nothing needs attention."
-                        n == 1 -> g.attention[0]
-                        else -> "$n things need attention."
-                    },
-                    alert = n > 0 && g.offline == null,
-                    details = attention?.let { (at, lines) -> { NeedsDetails(lines, at, running, g.offline != null) } },
-                )
-            }
+        val needsCard: @Composable (Modifier, Boolean) -> Unit = { mod, half ->
+            val n = g.attention.size
+            DashCard(
+                "needs", "Needs you now",
+                when {
+                    g.offline != null -> "Can't tell right now: the phone or the game is not answering."
+                    reading -> readingText
+                    n == 0 -> if (half) "clear" else "Nothing needs attention."
+                    n == 1 -> g.attention[0]
+                    else -> "$n things need attention."
+                },
+                modifier = mod,
+                oneLine = n == 0 && g.offline == null && !reading,
+                alert = n > 0 && g.offline == null,
+                details = attention?.let { (at, lines) -> { NeedsDetails(lines, at, running, g.offline != null) } },
+            )
         }
+        cards["needs"] = { item { needsCard(Modifier.fillMaxWidth(), false) } }
 
         cards["terraform"] = {
             view?.terraform?.forEach { t ->
@@ -688,48 +745,88 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
             }
         }
 
-        cards["research"] = {
-            item {
-                val r = g.research
-                val idle = @Composable { Text("Idle slot", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                DashCard(
-                    // a tap opens the queue, like the other cards (Timeline's Research chip still lists research dates)
-                    "research", "Research", "",
-                    titleExtra = g.rp?.let { rp -> String.format(Locale.ROOT, "%,.0f RP", rp) + (g.rpPerDay?.let { String.format(Locale.ROOT, "  +%,.0f/day", it) } ?: "") },
-                    summaryContent = {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (reading) Text(readingText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            else if (r == null) idle() else ResearchRow(r.name, r.doneMs, r.progress, nowMs)
-                            if (g.slot2 && !reading) { val r2 = g.research2; if (r2 == null) idle() else ResearchRow(r2.name, r2.doneMs, r2.progress, nowMs) }
+        val researchCard: @Composable (Modifier, Boolean) -> Unit = { mod, half ->
+            val flareEnd = g.flareEndMs?.takeIf { it > nowMs }
+            val r = g.research
+            val idle = @Composable { Text("Idle: pick a project", style = MaterialTheme.typography.bodyMedium, color = readable(Color(0xFFF0B23C))) }
+            val rpText = g.rp?.let { rp -> String.format(Locale.ROOT, "%,.0f RP", rp) + (g.rpPerDay?.let { String.format(Locale.ROOT, "  +%,.0f/day", it) } ?: "") }
+            // d9: both slots idle = one word in the header instead of two "Idle slot" lines (the income is always shown)
+            val bothIdle = !reading && r == null && (!g.slot2 || g.research2 == null)
+            val idleWord = if (g.slot2) "both slots idle" else "idle"
+            DashCard(
+                // a tap opens the queue, like the other cards (Timeline's Research chip still lists research dates)
+                "research", "Research", "",
+                modifier = mod,
+                // d24: "Research [flask] \u00B7 0 RP +880/day [sun] until 10:02": the flask is blue normally and orange while a solar flare cuts the income
+                titleExtra = if (half) null else ("\u00B7  " + (rpText?.let { it + if (bothIdle) "  \u00B7  $idleWord" else "" } ?: if (bothIdle) idleWord else "")).trim().takeIf { it != "\u00B7" },
+                titleIcon = R.drawable.ic_widget_flask,
+                titleIconTint = if (flareEnd != null) readable(FLARE_ORANGE) else MaterialTheme.colorScheme.primary,
+                flareUntil = flareEnd?.let { "until " + TimeText.smart(it, nowMs) },
+                summaryContent = if (!half && bothIdle) null else ({
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (half) {
+                            g.rp?.let { Text(String.format(Locale.ROOT, "%,.0f RP", it), style = MaterialTheme.typography.bodyMedium) }
+                            g.rpPerDay?.let { Text(String.format(Locale.ROOT, "+%,.0f/day", it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
-                    },
-                    // the research queue in the game's order; it feeds whichever slot frees first, so only the queue is numbered
-                    details = {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Queue", style = MaterialTheme.typography.labelLarge)
-                            if (g.researchQueue.isEmpty()) Text("Nothing queued.", style = MaterialTheme.typography.bodyMedium)
-                            g.researchQueue.forEachIndexed { i, q ->
-                                Row {
-                                    Text("${i + 1} \u00B7 ${q.name}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                                    q.takesMs?.let { Text("about ${local.solwatch.app.watch.ResearchQueueEstimate.short(it)}", style = MaterialTheme.typography.bodyMedium) }
-                                }
+                        if (reading) Text(readingText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else if (bothIdle) Text(idleWord.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else {
+                            if (r == null) idle() else ResearchRow(r.name, r.doneMs, r.progress, nowMs)
+                            if (g.slot2) { val r2 = g.research2; if (r2 == null) idle() else ResearchRow(r2.name, r2.doneMs, r2.progress, nowMs) }
+                        }
+                    }
+                }),
+                // the research queue in the game's order; it feeds whichever slot frees first, so only the queue is numbered
+                details = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (flareEnd != null) Text("Solar flare until " + TimeText.smart(flareEnd, nowMs) + ": craft in safe mode earn no RP, so the income is reduced.", style = MaterialTheme.typography.bodyMedium, color = readable(FLARE_ORANGE))
+                        Text("Queue", style = MaterialTheme.typography.labelLarge)
+                        if (g.researchQueue.isEmpty()) Text("Nothing queued.", style = MaterialTheme.typography.bodyMedium)
+                        g.researchQueue.forEachIndexed { i, q ->
+                            Row {
+                                Text("${i + 1} \u00B7 ${q.name}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                q.takesMs?.let { Text("about ${local.solwatch.app.watch.ResearchQueueEstimate.short(it)}", style = MaterialTheme.typography.bodyMedium) }
                             }
                         }
-                    },
-                )
-            }
+                    }
+                },
+            )
         }
+        cards["research"] = { item { researchCard(Modifier.fillMaxWidth(), false) } }
 
-        cards["coming"] = {
+        val comingCard: @Composable (Modifier, Boolean) -> Unit = { mod, half ->
+            val next = g.tripsAll.firstOrNull()
+            DashCard(
+                "coming", "Coming up",
+                if (reading) readingText else if (next == null) (if (half) "none" else "Nothing upcoming.") else "${g.tripsUnderWay} in flight. Next: ${next.name} to ${next.to}, ${TimeText.smart(next.atMs, nowMs)}",
+                modifier = mod,
+                oneLine = !reading && next == null,
+                details = if (g.tripsAll.size > 1 || (onShowOnMap != null && g.tripsAll.isNotEmpty())) ({
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        g.tripsAll.forEach { Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Text("${it.name} to ${it.to}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis); if (onShowOnMap != null && it.toId.isNotEmpty()) { val id = it.toId; MapLink { onShowOnMap(id) } }; Text(TimeText.smart(it.atMs, nowMs), style = MaterialTheme.typography.bodyMedium) } }
+                        if (g.tripsUnderWay > g.tripsAll.size) Text("and ${g.tripsUnderWay - g.tripsAll.size} more", style = MaterialTheme.typography.labelMedium)
+                    }
+                }) else null,
+            )
+        }
+        cards["coming"] = { item { comingCard(Modifier.fillMaxWidth(), false) } }
+
+        cards["ships"] = {
             item {
-                val next = g.tripsAll.firstOrNull()
+                val places = shipCard
+                val top = places.orEmpty().take(3)
+                val more = places.orEmpty().drop(3)
                 DashCard(
-                    "coming", "Coming up",
-                    if (reading) readingText else if (next == null) "Nothing upcoming." else "${g.tripsUnderWay} in flight. Next: ${next.name} to ${next.to}, ${TimeText.smart(next.atMs, nowMs)}",
-                    details = if (g.tripsAll.size > 1) ({
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            g.tripsAll.forEach { Row { Text("${it.name} to ${it.to}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1); Text(TimeText.smart(it.atMs, nowMs), style = MaterialTheme.typography.bodyMedium) } }
-                            if (g.tripsUnderWay > g.tripsAll.size) Text("and ${g.tripsUnderWay - g.tripsAll.size} more", style = MaterialTheme.typography.labelMedium)
+                    "ships", "Ships being built",
+                    oneLine = places != null && places.isEmpty(),
+                    summary = if (places == null) (if (reading) readingText else "Not read yet.") else if (places.isEmpty()) "No ships being built." else "",
+                    summaryContent = if (places.isNullOrEmpty()) null else ({
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { top.forEach { ShipsPlaceBlock(it, nowMs, onShowOnMap) } }
+                    }),
+                    details = if (more.isNotEmpty()) ({
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("${more.size} more ${if (more.size == 1) "place" else "places"}", style = MaterialTheme.typography.labelMedium)
+                            more.forEach { ShipsPlaceBlock(it, nowMs, onShowOnMap) }
                         }
                     }) else null,
                 )
@@ -746,10 +843,8 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
                     val rows = Dash.standingRows(v)
                     val ex = extras?.takeIf { layout.projectsUnder && it.any }
                     val projLine = ex?.let { e ->
-                        val building = e.projects.count { it.building }
                         listOfNotNull(
                             if (e.ueg.isEmpty()) null else "${e.ueg.size} UEG projects building.",
-                            if (e.projects.isEmpty()) null else "${e.projects.size} community projects: $building building, ${e.projects.size - building} paused.",
                             if (e.ambitions.isEmpty()) null else "${e.ambitions.size} ambitions open.",
                         ).joinToString(" ").ifEmpty { null }
                     }
@@ -879,27 +974,96 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
             }
         }
 
-        cards["recent"] = {
-            item {
+        val recentCard: @Composable (Modifier, Boolean) -> Unit = { mod, half ->
+            run {
+                // d33: the list length is the Settings choice (5 or 10); the newest alert is the one-line summary. Urgent ones are in the warning colour.
+                val shown = recent.take(local.solwatch.app.watch.RecentCount.load(context))
                 DashCard(
-                    "recent", "Last changed",
-                    if (recent.isEmpty()) "No alerts yet." else recent.first().alert.title + ", " + TimeText.happened(recent.first().alert.realMs, nowMs),
-                    // d36: a tap on the card or on a row opens that alert's full text; "Open the Timeline" goes to Earlier
-                    onOpen = { recent.firstOrNull()?.let { Graph.alertView.value = listOf(it.alert.key) } ?: onOpen(Route(Tab.TIMELINE, TimelineView.PAST)) },
-                    details = if (recent.size > 1) ({
+                    "recent", "Recent alerts",
+                    modifier = mod, oneLine = shown.isEmpty(), summary =
+                    if (shown.isEmpty()) (if (half) "none yet" else "No alerts yet.") else shown.first().alert.title + ", " + TimeText.happened(shown.first().alert.realMs, nowMs),
+                    // d36: a tap on the card or on a row opens that alert's full text; "Open Alerts" goes to Earlier
+                    onOpen = { shown.firstOrNull()?.let { Graph.alertView.value = listOf(it.alert.key) } ?: onOpen(Route(Tab.TIMELINE, TimelineView.PAST)) },
+                    details = if (shown.size > 1) ({
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            recent.forEach { Text(it.alert.title + ", " + TimeText.happened(it.alert.realMs, nowMs), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth().clickable { Graph.alertView.value = listOf(it.alert.key) }.padding(vertical = 3.dp)) }
-                            Text("Open the Timeline", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().clickable { onOpen(Route(Tab.TIMELINE, TimelineView.PAST)) }.padding(vertical = 3.dp))
+                            shown.forEach {
+                                val urgent = it.alert.priority == local.solwatch.app.watch.Priority.URGENT
+                                Row(Modifier.fillMaxWidth().clickable { Graph.alertView.value = listOf(it.alert.key) }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AlertBadge(it.alert, 22.dp) // d39/d40: the badge of whoever the alert is about (nothing when it names no one)
+                                    Text(
+                                        it.alert.title + ", " + TimeText.happened(it.alert.realMs, nowMs),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (urgent) MaterialTheme.colorScheme.error else Color.Unspecified,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                            Text("Open Alerts", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().clickable { onOpen(Route(Tab.TIMELINE, TimelineView.PAST)) }.padding(vertical = 3.dp))
                         }
                     }) else null,
                 )
             }
         }
-        layout.order.forEach { id ->
-            if (id !in layout.hidden) {
+        cards["recent"] = { item { recentCard(Modifier.fillMaxWidth(), false) } }
+        cards["intel"] = {
+            if (local.solwatch.app.BuildConfig.DEV) item(key = "intel") {
+                val hc = local.solwatch.app.watch.Intel.homeCard(intelView, nowMs)
+                DashCard(
+                    "intel", "Intel", modifier = Modifier.fillMaxWidth(), summary = hc.summary,
+                    onOpen = { onOpenIntel?.invoke() },
+                    details = if (hc.rows.isNotEmpty()) ({
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            hc.rows.forEach { r ->
+                                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OneBadge(local.solwatch.app.watch.Who.Ref.Company(r.company), 24.dp)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(r.company, style = MaterialTheme.typography.titleSmall)
+                                        Text(local.solwatch.app.watch.Intel.lead(r), style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+                                        Text(local.solwatch.app.watch.Intel.status(if (r.extra == "dark" || r.place.contains("\u2192") || r.text.contains(" to ")) "move" else "build", r, nowMs), style = MaterialTheme.typography.bodyMedium)
+                                        if (r.units.isNotEmpty()) Text(r.units, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                }
+                            }
+                            Text("Open Intel", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().clickable { onOpenIntel?.invoke() })
+                        }
+                    }) else null,
+                )
+            }
+        }
+        // d9: two half-width cards next to each other (in the shown order) share one row; a lone half-width card stays full width
+        val halfCards = mapOf("coming" to comingCard, "recent" to recentCard, "needs" to needsCard)
+        local.solwatch.app.watch.DashLayout.rows(layout).forEach { row ->
+            if (row.size == 2 && row.all { halfCards[it] != null }) {
+                item(key = "pair-" + row.joinToString("-")) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                        row.forEach { halfCards.getValue(it).invoke(Modifier.weight(1f).fillMaxHeight(), true) }
+                    }
+                }
+            } else row.forEach { id ->
                 cards[id]?.invoke(this)
                 if (id == "moneystatus") { cards["moneydetails"]?.invoke(this); cards["scoredetails"]?.invoke(this) }
             }
         }
     }
+    }
 }
+
+
+/** d22: pull down on Home to wake the watcher, like the widget's Refresh button (same 30 s guard: extra pulls only redraw). */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun HomePullRefresh(content: @Composable () -> Unit) {
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            val now = System.currentTimeMillis()
+            if (local.solwatch.app.watch.RefreshGate.accepts(now, homePullMs)) { homePullMs = now; Graph.wakeWatcher?.invoke() }
+            refreshing = true
+            scope.launch { kotlinx.coroutines.delay(1500); refreshing = false }
+        },
+    ) { content() }
+}
+
+private var homePullMs = 0L

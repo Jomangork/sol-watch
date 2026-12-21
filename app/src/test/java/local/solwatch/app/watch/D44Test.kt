@@ -11,9 +11,9 @@ class D44Test {
         val old = """{"order":["moneystatus","research","standing","next","needs","terraform","projects","coming","recent"],"hidden":["coming"]}"""
         val l = DashLayout.parse(old)
         // d30: "projects" is a card again (the Projects card), so a saved entry keeps its place
-        assertEquals(listOf("moneystatus", "research", "standing", "next", "needs", "terraform", "projects", "coming", "recent", "breakins"), l.order)
+        assertEquals(listOf("moneystatus", "research", "standing", "next", "needs", "terraform", "projects", "coming", "recent", "ships", "breakins"), l.order.filter { it != "intel" }) // intel: the dev-only d51 card is not part of what this test is about // d5: the new Ships card is added before the last one
         assertEquals(setOf("coming", "terraform"), l.hidden) // d32 hides Terraforming once
-        assertEquals(10, DashLayout.CARDS.size)
+        assertEquals(11, DashLayout.CARDS.count { it.first != "intel" })
         assertEquals(true, l.projectsUnder)
         assertEquals("Factions", DashLayout.name("standing"))
         assertEquals("Break-ins", DashLayout.name("breakins"))

@@ -206,6 +206,18 @@ object CombatParse {
     /** `/discoveries`: true when we are marked hostile to any alliance (`hostileTo`, while the marks run). */
     fun markedHostile(body: String): Boolean = (JSONObject(body).optJSONArray("hostileTo")?.length() ?: 0) > 0
 
+    /** d43: `/companies` `kind` per company id (navy, pirate, exchange, independent, ...), for the Intel NPC / Corps split. */
+    fun companyKinds(body: String): Map<Long, String> {
+        val arr = JSONObject(body).optJSONArray("companies") ?: return emptyMap()
+        val out = LinkedHashMap<Long, String>()
+        for (i in 0 until arr.length()) {
+            val c = arr.optJSONObject(i) ?: continue
+            val k = c.optString("kind", "")
+            if (c.has("id") && k.isNotEmpty() && k != "null") out[c.optLong("id")] = k
+        }
+        return out
+    }
+
     /** `/companies`: every company's number and name, so a fleet from a company that never spoke in chat still shows by name. */
     fun companyNames(body: String): Map<Long, String> {
         val arr = JSONObject(body).optJSONArray("companies") ?: return emptyMap()
@@ -243,7 +255,18 @@ internal fun unitsText(units: Map<String, Int>, names: Map<String, String>): Str
     units.entries.joinToString(", ") { (id, n) -> "$n ${names[id] ?: id.replace('_', ' ')}" }
 
 internal fun placeText(id: String?, names: Map<String, String>): String =
-    if (id.isNullOrEmpty()) "somewhere" else names[id] ?: openSpace(id) ?: id
+    if (id.isNullOrEmpty()) "somewhere" else names[id] ?: openSpace(id) ?: segName(id) ?: Bodies.place(id) ?: id
+
+/** The game's code for a stretch of orbit around a body ("seg/mars:high") as words ("Mars high orbit"). */
+internal fun segName(id: String): String? {
+    if (!id.startsWith("seg/")) return null
+    val body = id.removePrefix("seg/").substringBefore(':').takeIf { it.isNotEmpty() } ?: return null
+    val band = id.substringAfter(':', "").takeIf { it.isNotEmpty() }
+    val known = Bodies.get(body)
+    val name = known?.name ?: body.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    val of = if (known != null) Bodies.kindNote(known) else "" // d55: asteroids and dwarf planets too
+    return name + (band?.let { " " + (if (it in setOf("leo", "geo", "meo", "heo")) it.uppercase() else it.replace('_', ' ')) + " orbit" } ?: " orbit") + of
+}
 
 /** The game's code for a point in open space ("pt:sun:2.541:79.17:0.455") as words; the numbers are not explained by the game, so they are left out. */
 internal fun openSpace(id: String): String? {
@@ -263,6 +286,9 @@ internal fun partyLabel(id: Long, ctx: CombatContext, subject: Boolean): String 
     id == ctx.myId -> if (subject) "We" else "us"
     else -> (ctx.companyNames[id] ?: "Company #$id") + if (id in ctx.friends) " (ally)" else ""
 }
+
+/** d41: the badge reference for a party in a fight, looked up by company name (an unknown company shows a question mark). */
+internal fun whoOfParty(id: Long, ctx: CombatContext): String = Who.company(ctx.companyNames[id] ?: "Company #$id")
 
 /** The friends (us, allies, the navy) a raw combat item names, in a field that looks like an owner, attacker, defender or target. */
 internal fun friendsIn(item: JSONObject, friends: Set<Long>): List<Long> = friends.filter { mentionsCompany(item, setOf(it)) }.sorted()
@@ -342,6 +368,9 @@ internal fun siegeText(o: JSONObject, ctx: CombatContext, ended: Boolean): Strin
  *    Moon space before the Earth-fight day stay quiet unless we are branded or marked hostile, Rival marks and dark fleets say so;
  *  - battles and other combat items are recorded silently the first time; later ones are announced only if they name us or an ally.
  */
+/** d27: a move that passed every rule and waits to be told (grouped with its siblings). */
+private class PendingMove(val move: FleetMove, val call: FleetCall, val key: String)
+
 class CombatWatcher {
     private var moves = LinkedHashSet<String>()
     private val battles = LinkedHashSet<String>()
@@ -353,6 +382,7 @@ class CombatWatcher {
         val gameNow = clock?.gameDayAt(nowMs) ?: Double.NaN
 
         fun ignored(m: FleetMove) = ctx.ignore.companyIgnored(m.companyId, ctx.companyNames) || ctx.ignore.placeIgnored(m.toId, ctx.placeNames)
+        val pending = ArrayList<PendingMove>()
         val held = HashSet<String>() // kept quiet by a rule that can lift (Earth-fight day, being branded): not remembered, so it is told later
         for (m in data.moves) {
             val key = "${m.id}>${m.toId}"
@@ -362,12 +392,26 @@ class CombatWatcher {
             if (armed.isEmpty()) continue
             val call = fleetCall(m, ctx, gameNow)
             if (call == FleetCall.QUIET) { held += key; continue }
+            pending += PendingMove(m, call, key)
+        }
+        // d27: moves of one company on one route, with the same call, are told as one alert with every ship type counted
+        // ("3 Corvette, 2 Fast auxiliary"); support ships are shown too, so a small shuttle does not read as a lone warship
+        val groups = LinkedHashMap<List<Any?>, MutableList<PendingMove>>()
+        for (p in pending) groups.getOrPut(listOf(p.move.companyId, p.move.fromId, p.move.toId, p.move.turnedFrom, p.call)) { ArrayList() } += p
+        for (g in groups.values) {
+            val m = g.first().move
+            val call = g.first().call
+            val key = g.joinToString("+") { it.key }
             val safe = ctx.placeBodies[m.toId] in SAFE_BODIES
             val who = ctx.companyNames[m.companyId] ?: "Company #${m.companyId}"
-            val what = unitsText(armed, ctx.unitNames)
-            val arrive = if (m.arriveDay.isNaN() || clock == null) "" else {
-                val delta = clock.realMsFor(m.arriveDay) - nowMs
-                " Arrives ${if (delta > 0) TimeText.relative(delta) else "now"}."
+            val total = LinkedHashMap<String, Int>()
+            g.forEach { p -> p.move.units.forEach { (u, n) -> total[u] = (total[u] ?: 0) + n } }
+            val what = unitsText(total.entries.sortedBy { it.key !in ctx.warUnits }.associate { it.key to it.value }, ctx.unitNames) // armed ships first
+            fun rel(d: Long) = if (d > 0) TimeText.relative(d) else "now"
+            val deltas = g.filter { !it.move.arriveDay.isNaN() }.mapNotNull { p -> clock?.let { it.realMsFor(p.move.arriveDay) - nowMs } }
+            val arrive = if (deltas.isEmpty()) "" else {
+                val lo = deltas.min(); val hi = deltas.max()
+                if (g.size == 1 || rel(lo) == rel(hi)) " Arrives ${rel(hi)}." else if (rel(lo) == "now") " The first are there now, the last arrive ${rel(hi)}." else " Arrive ${rel(lo)} to ${rel(hi).removePrefix("in ")}."
             }
             val route = if (m.turnedFrom != null) {
                 "has diverted $what (was heading for ${placeText(m.turnedFrom, ctx.placeNames)}) to our ${placeText(m.toId, ctx.placeNames)}."
@@ -384,24 +428,24 @@ class CombatWatcher {
             out += when (call) {
                 FleetCall.ALLY -> Alert(
                     "ally_fleet", Priority.NORMAL, "Allied fleet", "$who $route$arrive", gameNow, nowMs,
-                    "ally:$key", "/fleets/map", "Combat",
+                    "ally:$key", "/fleets/map", "Combat", who = Who.company(who),
                 )
                 FleetCall.FRIENDLY -> Alert(
                     "friendly_fleet", Priority.NORMAL, "Friendly fleet", "$who$markText $route$arrive$note", gameNow, nowMs,
-                    "friendly:$key", "/fleets/map", "Combat",
+                    "friendly:$key", "/fleets/map", "Combat", who = Who.company(who),
                 )
                 FleetCall.RIVAL -> Alert(
                     "incoming_fleet", Priority.URGENT, "Incoming fleet from a rival", "$who$markText $route$arrive$note", gameNow, nowMs,
-                    "incoming:$key", "/fleets/map", "Combat",
+                    "incoming:$key", "/fleets/map", "Combat", who = Who.company(who),
                 )
                 FleetCall.DARK -> Alert(
                     "incoming_fleet", Priority.URGENT, "Fleet running dark",
                     "$who (transponder off)$markText $route$arrive$note",
-                    gameNow, nowMs, "incoming:$key", "/fleets/map", "Combat",
+                    gameNow, nowMs, "incoming:$key", "/fleets/map", "Combat", who = Who.company(who),
                 )
                 else -> Alert(
                     "incoming_fleet", Priority.URGENT, "Incoming fleet", "$who$markText $route$arrive$note", gameNow, nowMs,
-                    "incoming:$key", "/fleets/map", "Combat",
+                    "incoming:$key", "/fleets/map", "Combat", who = Who.company(who),
                 )
             }
         }
@@ -421,8 +465,9 @@ class CombatWatcher {
             val day = b.optDouble("day", gameNow)
             val at = if (b.has("day") && clock != null) clock.realMsFor(b.optDouble("day")) else nowMs
             // a battle we are in is urgent; one that only involves our alliance is a quiet notice that names who fought
-            out += if (us) Alert("battle_ours", Priority.URGENT, "Battle involving us", text, day, at, "battle:$key", "/fleets/map", "Combat")
-            else Alert("battle_ally", Priority.NORMAL, "Allied battle", text, day, at, "battle:$key", "/fleets/map", "Combat")
+            val sides = Who.join(whoOfParty(attacker, ctx), whoOfParty(defender, ctx)) // d41: attacker first, then defender
+            out += if (us) Alert("battle_ours", Priority.URGENT, "Battle involving us", text, day, at, "battle:$key", "/fleets/map", "Combat", who = sides)
+            else Alert("battle_ally", Priority.NORMAL, "Allied battle", text, day, at, "battle:$key", "/fleets/map", "Combat", who = sides)
         }
 
         val wreckGroups = LinkedHashMap<String, MutableList<JSONObject>>()
@@ -442,8 +487,15 @@ class CombatWatcher {
                 val usIn = ctx.myId in who
                 val named = who.joinToString(" and ") { partyLabel(it, ctx, false) }.ifEmpty { "us or an ally" }
                 val text = sieged ?: ("New $label involving $named" + if (where.isNotEmpty()) " ${placeWhere(where, ctx.placeNames)}." else ".")
-                out += if (usIn) Alert("combat_ours", Priority.URGENT, "Combat involving us", text, gameNow, nowMs, "combat:$list:$key", "/fleets/map", "Combat")
-                else Alert("combat_ally", Priority.NORMAL, "Allied combat", text, gameNow, nowMs, "combat:$list:$key", "/fleets/map", "Combat")
+                // d41: a siege names its two sides (a faction outpost's defender is the faction); a fight or wreck shows the friends it names
+                val sides = if (sieged != null) {
+                    val att = item.optLong("attackerId", -1)
+                    val def = item.optLong("defenderId", 0)
+                    val faction = item.optString("defenderFactionId", "").takeIf { it.isNotEmpty() && it != "null" && def == 0L }
+                    Who.join(if (att > 0) whoOfParty(att, ctx) else "", if (faction != null) Who.faction(faction) else if (def > 0) whoOfParty(def, ctx) else "")
+                } else Who.join(*who.take(2).map { whoOfParty(it, ctx) }.toTypedArray())
+                out += if (usIn) Alert("combat_ours", Priority.URGENT, "Combat involving us", text, gameNow, nowMs, "combat:$list:$key", "/fleets/map", "Combat", who = sides)
+                else Alert("combat_ally", Priority.NORMAL, "Allied combat", text, gameNow, nowMs, "combat:$list:$key", "/fleets/map", "Combat", who = sides)
             }
         }
         for ((groupKey, items) in wreckGroups) {
@@ -456,8 +508,8 @@ class CombatWatcher {
             val text = "${unitsText(units, ctx.unitNames)} $ofWhom ${if (items.size == 1) "was" else "were"} wrecked ${placeWhere(where, ctx.placeNames)}" +
                 (if (battle >= 0) " (battle $battle)." else ".")
             val key = "wreck:$groupKey:" + items.map { itemKey(it) }.sorted().joinToString(",").hashCode()
-            out += if (owner == ctx.myId) Alert("combat_ours", Priority.URGENT, "Our ships were wrecked", text, gameNow, nowMs, key, "/fleets/map", "Combat")
-            else Alert("wreck_ally", Priority.NORMAL, "Allied ships wrecked", text, gameNow, nowMs, key, "/fleets/map", "Combat")
+            out += if (owner == ctx.myId) Alert("combat_ours", Priority.URGENT, "Our ships were wrecked", text, gameNow, nowMs, key, "/fleets/map", "Combat", who = whoOfParty(owner, ctx))
+            else Alert("wreck_ally", Priority.NORMAL, "Allied ships wrecked", text, gameNow, nowMs, key, "/fleets/map", "Combat", who = whoOfParty(owner, ctx))
         }
         while (battles.size > MAX_KEPT) battles.remove(battles.first())
         seeded = true

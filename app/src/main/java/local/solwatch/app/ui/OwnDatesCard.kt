@@ -47,7 +47,7 @@ fun AddOwnDateDialog(entries: List<CalendarEntry>, nowMs: Long, onClose: (added:
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     "Type what it is and the game date it ends, like 2034-04-09 (or 2034-04-09 18:30 for a game time of day). One game day is one real hour. " +
-                        "It shows on the Timeline and sends one alert when the time comes.",
+                        "It shows in Alerts and sends one alert when the time comes.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(label, { label = it }, label = { Text("What") }, singleLine = true, modifier = Modifier.fillMaxWidth())

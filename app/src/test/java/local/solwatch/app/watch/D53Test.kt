@@ -43,7 +43,7 @@ class D53Test {
         assertTrue(w.read(5, a, 0.0).isEmpty()) // one read is not enough
         val told = w.read(10, a, 0.0).single()
         assertEquals("2 sites stopped at Thrace Macula", told.title)
-        assertTrue(told.text, told.text.startsWith("• No crew here (0 of 3): "))
+        assertTrue(told.text, told.text.startsWith("• No crew here (3 needed): "))
         // not again 7 hours or 2 days later while it stays without crew, also after a restart
         assertTrue(w.read(10 + 7 * 60, a, 0.0).isEmpty())
         val r = SiteWatcher.restore(w.snapshotJson())

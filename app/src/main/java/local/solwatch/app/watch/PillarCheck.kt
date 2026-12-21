@@ -214,7 +214,7 @@ object PillarCheck {
         return Pillar("organic", label, state, "Held stock only: about ${days(d)} left.", detail)
     }
 
-    private fun pct(x: Double) = "${Math.round(x * 100)}%"
+    private fun pct(x: Double) = PowerWatcher.pctText(x) + "%"
     private fun t(x: Double) = if (x > 0.0 && x < 0.1) String.format(Locale.ROOT, "%.0f", x * 1000) + " kg" else (if (x >= 100) String.format(Locale.ROOT, "%,.0f", x) else String.format(Locale.ROOT, "%,.1f", x)) + " t"
     private fun signed(x: Double) = (if (x >= 0) "+" else "-") + t(Math.abs(x))
     private fun days(d: Double) = if (d >= 365) "over a year" else if (d >= 2) "${Math.round(d)} real days" else "${Math.round(d * 24)} real hours"

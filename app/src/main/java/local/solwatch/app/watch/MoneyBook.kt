@@ -276,22 +276,38 @@ object Ledger {
     fun label(id: String): String = LABELS[id] ?: id.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
-/** Our score and how much it moved since local midnight (the game shows it to us only). */
+/**
+ * d48: the game's "board day": 24 game days = 24 real hours, turning over at 10:02:50 UTC (PROVEN 7 and 8 Dec by the API chat; the standing allowance,
+ * and probably the contract board, reset then). The game keeps no "today" score, so the app uses this boundary for its own "+N today" so every
+ * "today" on Home turns over together. Fixed anchor: the game clock's start has not moved since 2 Nov; if it ever does, change [ANCHOR_MS].
+ */
+object BoardDay {
+    /** 10:02:50 UTC as milliseconds into a day. */
+    const val ANCHOR_MS = (10L * 3600 + 2 * 60 + 50) * 1000
+    private const val DAY_MS = 24L * 3_600_000L
+
+    /** A label that is the same for every moment of one board day. */
+    fun key(nowMs: Long): String = "bd" + Math.floorDiv(nowMs - ANCHOR_MS, DAY_MS)
+}
+
+/** Our score and how much it moved since the board day began (the game shows it to us only). */
 object ScoreDay {
     const val STATE = "score_day"
 
-    /** The new state after seeing [score] at [nowMs]: the first score of each local day is the baseline. */
+    /** The new state after seeing [score] at [nowMs]: the first score of each board day is the baseline. */
+    @Suppress("UNUSED_PARAMETER")
     fun next(stateJson: String?, score: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
-        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().toString()
+        val today = BoardDay.key(nowMs)
         val o = runCatching { JSONObject(stateJson ?: "") }.getOrNull()
         val base = if (o != null && o.optString("date") == today && o.has("base")) o.optLong("base") else score
         return JSONObject().put("date", today).put("base", base).toString()
     }
 
-    /** The baseline for [nowMs]'s local day, or null when the state is from another day. */
+    /** The baseline for [nowMs]'s board day, or null when the state is from another day. */
+    @Suppress("UNUSED_PARAMETER")
     fun base(stateJson: String?, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
         val o = runCatching { JSONObject(stateJson ?: return null) }.getOrNull() ?: return null
-        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().toString()
+        val today = BoardDay.key(nowMs)
         return if (o.optString("date") == today && o.has("base")) o.optLong("base") else null
     }
 }

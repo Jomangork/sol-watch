@@ -47,9 +47,9 @@ class D40Test {
     }
 
     @Test fun bandsAndRanksFollowAlexsRules() {
-        assertEquals(Band.RED, Dash.band(-50.0)); assertEquals(Band.ORANGE, Dash.band(-49.9)); assertEquals(Band.ORANGE, Dash.band(-0.1))
+        assertEquals(Band.RED, Dash.band(-50.0)); assertEquals(Band.ORANGE, Dash.band(-49.9)); assertEquals(Band.ORANGE, Dash.band(-10.0)); assertEquals(Band.GREY, Dash.band(-9.9)); assertEquals(Band.GREY, Dash.band(-6.0))
         assertEquals(Band.GREY, Dash.band(0.0)); assertEquals(Band.GREY, Dash.band(9.9)); assertEquals(Band.FRIENDLY, Dash.band(10.0)); assertEquals(Band.FRIENDLY, Dash.band(49.9)); assertEquals(Band.TRUSTED, Dash.band(50.0))
-        assertEquals("Hostile", Dash.rank(-75.8)); assertEquals("Unfriendly", Dash.rank(-35.9)); assertEquals("Neutral", Dash.rank(5.0))
+        assertEquals("Hostile", Dash.rank(-75.8)); assertEquals("Unfriendly", Dash.rank(-35.9)); assertEquals("Neutral", Dash.rank(5.0)); assertEquals("Neutral", Dash.rank(-6.0)); assertEquals("Unfriendly", Dash.rank(-10.0))
         assertEquals("Friendly", Dash.rank(10.2)); assertEquals("Friendly", Dash.rank(12.7)); assertEquals("Trusted", Dash.rank(59.2))
         assertEquals("Paragon", Dash.rank(96.6, 1052)); assertEquals("Partner", Dash.rank(80.0, 1052)); assertEquals("Trusted", Dash.rank(80.0, 0))
     }
