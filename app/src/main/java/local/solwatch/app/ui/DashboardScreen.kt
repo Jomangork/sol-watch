@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -80,12 +81,8 @@ private fun pct(f: Double) = "${(f * 100).toInt()}%"
 private fun signed(v: Double) = (if (v >= 0) "+" else "\u2212") + Math.round(Math.abs(v)).toInt()
 private fun money(millions: Double): String = local.solwatch.app.watch.MoneyText.amount(millions)
 
-/** One decimal for billions under 100B ("$1.4B"), for the ledger lines where "$1B" says too little. */
-private fun moneyFine(millions: Double): String = when {
-    millions >= 100_000 -> money(millions)
-    millions >= 1_000 -> String.format(Locale.ROOT, "$%.1fB", millions / 1_000)
-    else -> String.format(Locale.ROOT, "$%.0fM", millions)
-}
+/** 0.5.1d8: the ledger lines follow Home's rule ("$1.23B" under $10B, "$12B", "$123B", "$1.20T"), one rule everywhere. */
+private fun moneyFine(millions: Double): String = local.solwatch.app.watch.MoneyText.rate(millions)
 
 /** d54: the game's own faction emblems (a dark disc with a ring in the faction's colour, taken from the game client; design/faction-emblems/game-factions); a faction without one shows its text tag. */
 internal val FACTION_ICONS = mapOf(
@@ -175,9 +172,13 @@ private fun DashCard(
     titleAction: (@Composable () -> Unit)? = null,
     /** d9: nothing to show: the card shrinks to one line (title and the short text), in its place. */
     oneLine: Boolean = false,
+    /** 0.5.1d3: worth a look, not urgent: a warm tint instead of the red one (the card's amber lines). */
+    amber: Boolean = false,
 ) {
     var open by rememberSaveable(id) { mutableStateOf(false) }
-    val colors = if (alert) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer) else CardDefaults.cardColors()
+    val colors = if (alert) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+    else if (amber) CardDefaults.cardColors(containerColor = Color(0xFFF0B23C).copy(alpha = 0.22f).compositeOver(MaterialTheme.colorScheme.surface))
+    else CardDefaults.cardColors()
     val tap: (() -> Unit)? = onOpen ?: details?.let { { open = !open } }
     if (oneLine) {
         // wrapContentHeight: next to a taller half-width card this one keeps its one-line height (top aligned) instead of stretching
@@ -497,22 +498,62 @@ private fun WarningStrip(lines: List<local.solwatch.app.watch.HomeWarnings.Line>
     }
 }
 
-/** "Needs you now" opened: each line's title and text, and when it was checked (what the Watch tab's card showed). */
+/**
+ * "Needs you now" opened. Red lines first (they cannot be dismissed), then amber ones ("worth a look") with Dismiss; a dismissed amber line
+ * leaves the count and the colour and waits in the grey "Dismissed" fold, where Restore brings it back (0.5.1d3).
+ */
 @Composable
-private fun NeedsDetails(lines: List<local.solwatch.app.watch.AttentionLine>, checkedAtMs: Long, running: Boolean, offline: Boolean) {
+internal fun NeedsDetails(
+    lines: List<local.solwatch.app.watch.AttentionLine>, dismissed: Map<String, Long>, nowMs: Long, checkedAtMs: Long, running: Boolean, offline: Boolean,
+    onDismiss: (String, Long) -> Unit, onRestore: (String) -> Unit,
+) {
+    val D = local.solwatch.app.watch.AttentionDismissals
     val checked = TimeText.smart(checkedAtMs)
+    val hiddenLines = lines.filter { it.amber && D.hidden(dismissed, it.id, nowMs) }
+    val shown = lines - hiddenLines.toSet()
+    var fold by rememberSaveable { mutableStateOf(false) }
+    val amberColor = Color(0xFFF0B23C)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         when {
-            lines.isEmpty() && offline -> Text("Can't tell right now. The last clear check was at $checked.", style = MaterialTheme.typography.bodyMedium)
-            lines.isEmpty() -> Text("All clear: nothing needs attention right now.", style = MaterialTheme.typography.bodyMedium)
-            else -> lines.forEach { l ->
+            shown.isEmpty() && offline -> Text("Can't tell right now. The last clear check was at $checked.", style = MaterialTheme.typography.bodyMedium)
+            shown.isEmpty() -> Text("All clear: nothing needs attention right now.", style = MaterialTheme.typography.bodyMedium)
+            else -> (shown.filter { !it.amber } + shown.filter { it.amber }).forEach { l ->
+                var menu by remember { mutableStateOf(false) }
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(l.title, style = MaterialTheme.typography.titleSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (l.amber) Text("\u25CF ", color = amberColor, style = MaterialTheme.typography.titleSmall)
+                        Text(l.title, style = MaterialTheme.typography.titleSmall)
+                    }
                     Text(l.text, style = MaterialTheme.typography.bodyMedium)
+                    if (l.amber) Box {
+                        TextButton(onClick = { if (l.snooze) menu = true else onDismiss(l.id, 0L) }) { Text("Dismiss") }
+                        if (l.snooze) androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            listOf("1 day" to D.DAY_MS, "3 days" to 3 * D.DAY_MS, "7 days" to 7 * D.DAY_MS).forEach { (label, ms) ->
+                                androidx.compose.material3.DropdownMenuItem(text = { Text("Snooze $label") }, onClick = { menu = false; onDismiss(l.id, System.currentTimeMillis() + ms) })
+                            }
+                            androidx.compose.material3.DropdownMenuItem(text = { Text("Until I start research") }, onClick = { menu = false; onDismiss(l.id, 0L) })
+                        }
+                    }
                 }
             }
         }
-        if (!(lines.isEmpty() && offline)) Text(local.solwatch.app.watch.HomeWarnings.checkedTail(checked, running), style = MaterialTheme.typography.bodyMedium)
+        if (hiddenLines.isNotEmpty()) {
+            Text(
+                (if (fold) "\u25B4 " else "\u25BE ") + "Dismissed (${hiddenLines.size})", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { fold = !fold }.padding(vertical = 4.dp),
+            )
+            if (fold) hiddenLines.forEach { l ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(l.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val until = dismissed[l.id] ?: 0L
+                        Text(if (until > 0L) "Snoozed until ${TimeText.smart(until, nowMs)}" else "Hidden until it clears", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { onRestore(l.id) }) { Text("Restore") }
+                }
+            }
+        }
+        if (!(shown.isEmpty() && offline)) Text(local.solwatch.app.watch.HomeWarnings.checkedTail(checked, running), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -584,6 +625,7 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
     val keys = remember { local.solwatch.app.data.KeyFile(context) }
     var keySaved by remember { mutableStateOf(keys.exists()) }
     var attention by remember { mutableStateOf<Pair<Long, List<local.solwatch.app.watch.AttentionLine>>?>(null) }
+    var dismissed by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var view by remember { mutableStateOf<DashFactionsView?>(null) }
     var uegProjects by remember { mutableStateOf<List<local.solwatch.app.watch.UegProjectView>>(emptyList()) }
     var recent by remember { mutableStateOf<List<local.solwatch.app.watch.StoredAlert>>(emptyList()) }
@@ -616,6 +658,7 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
         attention = withContext(Dispatchers.IO) {
             Graph.store(context).loadState(local.solwatch.app.watch.AttentionBoard.STATE)?.let { local.solwatch.app.watch.AttentionParse.parse(it) }
         }
+        dismissed = withContext(Dispatchers.IO) { local.solwatch.app.watch.AttentionDismissals.parse(Graph.store(context).loadState(local.solwatch.app.watch.AttentionDismissals.STATE)) }
         layout = withContext(Dispatchers.IO) { local.solwatch.app.watch.DashLayout.parse(Graph.store(context).loadState(local.solwatch.app.watch.DashLayout.STATE)) }
         fightMs = withContext(Dispatchers.IO) { Dash.fightMs(Graph.store(context).loadState(Dash.EVENTS_STATE)) }
         glanceJson = withContext(Dispatchers.IO) { runCatching { Graph.store(context).loadState(local.solwatch.app.watch.GlanceD7.STATE) }.getOrNull() }
@@ -624,7 +667,7 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
         nowMs = System.currentTimeMillis()
         view = withContext(Dispatchers.IO) { Dash.parse(Graph.store(context).loadState(Dash.STATE)) }
         uegProjects = withContext(Dispatchers.IO) { runCatching { local.solwatch.app.watch.UegProjects.parse(Graph.store(context).loadState(local.solwatch.app.watch.UegProjects.STATE)) }.getOrDefault(emptyList()) }
-        if (local.solwatch.app.BuildConfig.DEV) intelView = withContext(Dispatchers.IO) { runCatching { local.solwatch.app.watch.Intel.parse(Graph.store(context).loadState(local.solwatch.app.watch.Intel.STATE)) }.getOrNull() }
+        intelView = withContext(Dispatchers.IO) { runCatching { local.solwatch.app.watch.Intel.parse(Graph.store(context).loadState(local.solwatch.app.watch.Intel.STATE)) }.getOrNull() }
         recent = withContext(Dispatchers.IO) { Graph.store(context).recentAlerts(local.solwatch.app.watch.RecentCount.CHOICES.last()) }
         shipCard = withContext(Dispatchers.IO) { runCatching { local.solwatch.app.watch.YardCard.parse(Graph.store(context).loadState(local.solwatch.app.watch.YardCard.STATE)) }.getOrNull() }
         taxDeal = withContext(Dispatchers.IO) { runCatching { local.solwatch.app.watch.TaxDeal.parse(Graph.store(context).loadState(local.solwatch.app.watch.TaxDeal.STATE)) }.getOrNull() }
@@ -715,19 +758,36 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
 
         val needsCard: @Composable (Modifier, Boolean) -> Unit = { mod, half ->
             val n = g.attention.size
+            val amberShown = attention?.second.orEmpty().filter { it.amber && !local.solwatch.app.watch.AttentionDismissals.hidden(dismissed, it.id, nowMs) }
+            val amberOnly = n == 0 && amberShown.isNotEmpty() && g.offline == null && !reading
+            val scopeN = androidx.compose.runtime.rememberCoroutineScope()
+            fun saveDismissed(m: Map<String, Long>) {
+                dismissed = m
+                scopeN.launch(Dispatchers.IO) { runCatching { Graph.store(context).saveState(local.solwatch.app.watch.AttentionDismissals.STATE, local.solwatch.app.watch.AttentionDismissals.json(m)) } }
+            }
             DashCard(
                 "needs", "Needs you now",
                 when {
                     g.offline != null -> "Can't tell right now: the phone or the game is not answering."
                     reading -> readingText
+                    amberOnly -> if (amberShown.size == 1) "Worth a look: ${amberShown[0].title}" else "${amberShown.size} things worth a look."
                     n == 0 -> if (half) "clear" else "Nothing needs attention."
                     n == 1 -> g.attention[0]
                     else -> "$n things need attention."
                 },
                 modifier = mod,
-                oneLine = n == 0 && g.offline == null && !reading,
+                oneLine = n == 0 && g.offline == null && !reading && !amberOnly,
                 alert = n > 0 && g.offline == null,
-                details = attention?.let { (at, lines) -> { NeedsDetails(lines, at, running, g.offline != null) } },
+                amber = amberOnly,
+                details = attention?.let { (at, lines) ->
+                    {
+                        NeedsDetails(
+                            lines, dismissed, nowMs, at, running, g.offline != null,
+                            onDismiss = { id, until -> saveDismissed(local.solwatch.app.watch.AttentionDismissals.dismiss(dismissed, id, until)) },
+                            onRestore = { id -> saveDismissed(local.solwatch.app.watch.AttentionDismissals.restore(dismissed, id)) },
+                        )
+                    }
+                },
             )
         }
         cards["needs"] = { item { needsCard(Modifier.fillMaxWidth(), false) } }
@@ -753,14 +813,15 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
             // d9: both slots idle = one word in the header instead of two "Idle slot" lines (the income is always shown)
             val bothIdle = !reading && r == null && (!g.slot2 || g.research2 == null)
             val idleWord = if (g.slot2) "both slots idle" else "idle"
+            val flaskNow = FlaskForce.state ?: local.solwatch.app.watch.Flask.pick(flareEnd != null, !bothIdle)
             DashCard(
                 // a tap opens the queue, like the other cards (Timeline's Research chip still lists research dates)
                 "research", "Research", "",
                 modifier = mod,
                 // d24: "Research [flask] \u00B7 0 RP +880/day [sun] until 10:02": the flask is blue normally and orange while a solar flare cuts the income
                 titleExtra = if (half) null else ("\u00B7  " + (rpText?.let { it + if (bothIdle) "  \u00B7  $idleWord" else "" } ?: if (bothIdle) idleWord else "")).trim().takeIf { it != "\u00B7" },
-                titleIcon = R.drawable.ic_widget_flask,
-                titleIconTint = if (flareEnd != null) readable(FLARE_ORANGE) else MaterialTheme.colorScheme.primary,
+                titleIcon = if (reading && FlaskForce.state == null) R.drawable.ic_widget_flask else FlaskIcons.res(flaskNow),
+                titleIconTint = if (FlaskForce.isFlare(flaskNow)) readable(FLARE_ORANGE) else MaterialTheme.colorScheme.primary,
                 flareUntil = flareEnd?.let { "until " + TimeText.smart(it, nowMs) },
                 summaryContent = if (!half && bothIdle) null else ({
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1006,7 +1067,7 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
         }
         cards["recent"] = { item { recentCard(Modifier.fillMaxWidth(), false) } }
         cards["intel"] = {
-            if (local.solwatch.app.BuildConfig.DEV) item(key = "intel") {
+            item(key = "intel") {
                 val hc = local.solwatch.app.watch.Intel.homeCard(intelView, nowMs)
                 DashCard(
                     "intel", "Intel", modifier = Modifier.fillMaxWidth(), summary = hc.summary,
@@ -1017,7 +1078,7 @@ fun DashboardScreen(padding: PaddingValues, onOpen: (Route) -> Unit, onOpenSetup
                                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     OneBadge(local.solwatch.app.watch.Who.Ref.Company(r.company), 24.dp)
                                     Column(Modifier.weight(1f)) {
-                                        Text(r.company, style = MaterialTheme.typography.titleSmall)
+                                        Text(local.solwatch.app.watch.Intel.title(r), style = MaterialTheme.typography.titleSmall)
                                         Text(local.solwatch.app.watch.Intel.lead(r), style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
                                         Text(local.solwatch.app.watch.Intel.status(if (r.extra == "dark" || r.place.contains("\u2192") || r.text.contains(" to ")) "move" else "build", r, nowMs), style = MaterialTheme.typography.bodyMedium)
                                         if (r.units.isNotEmpty()) Text(r.units, style = MaterialTheme.typography.bodyMedium)

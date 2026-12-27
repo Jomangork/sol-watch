@@ -66,6 +66,9 @@ data class KitSettings(
         (availableT?.toString() ?: "") + ";" + (loadedT?.toString() ?: "") + ";" + (mechanicalT?.toString() ?: "") + ";" + (organicT?.toString() ?: "")
 
     companion object {
+        /** Where the Kit planner page keeps its own numbers. Plans uses "kit:" and a plot id, and no plot is called this. */
+        const val STANDALONE_KEY = "kit:_standalone"
+
         fun decode(s: String?): KitSettings {
             if (s.isNullOrBlank()) return KitSettings()
             val p = s.split(";")

@@ -158,6 +158,25 @@ class HazardWatcher(private val marksHours: List<Int> = CountdownWatcher.LEGACY_
     private val debrisSeen = LinkedHashSet<String>()
     private val repairs = LinkedHashMap<Long, Triple<Int, Double, String>>() // damage id -> (last mark index, deadline day, name)
     private val repairHazard = HashMap<Long, String>()
+
+    /**
+     * 0.5.1d3: for the "Needs you now" card: a repair deadline of ours within a week (real time). Amber until the last 24 hours, then red.
+     * A deadline that has passed is not listed (the craft is already lost).
+     */
+    fun attentionLines(clock: GameClock?, nowMs: Long): List<AttentionLine> {
+        if (clock == null) return emptyList()
+        val out = ArrayList<AttentionLine>()
+        for ((id, v) in repairs) {
+            val left = clock.realMsFor(v.second) - nowMs
+            val hours = left / 3_600_000.0
+            if (hours <= 0 || hours > 24 * 7) continue
+            out += AttentionLine(
+                "repairs", "Repair deadline for ${v.third}", "The repair deadline for ${v.third} is in ${HazardText.until(left)}. Repair it or it is lost.",
+                amber = hours > 24, key = "repair:$id",
+            )
+        }
+        return out
+    }
     /** Incident start days for the ones not yet marked as arrived (for [nextDueMs]). */
     private val startDays = HashMap<Long, Double>()
 

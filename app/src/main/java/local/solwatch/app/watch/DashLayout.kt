@@ -21,7 +21,7 @@ object DashLayout {
         "next" to "Global events", "needs" to "Needs you now", "terraform" to "Terraforming", "projects" to "Projects",
         "research" to "Research", "coming" to "Coming up", "ships" to "Ships being built", "standing" to "Factions", "moneystatus" to "Money and score",
         "recent" to "Recent alerts",
-    ) + (if (local.solwatch.app.BuildConfig.DEV) listOf("intel" to "Intel") else emptyList()) + // d51: the Intel tab is dev-only, so its Home card is too
+    ) + listOf("intel" to "Intel") +
         listOf("breakins" to "Break-ins")
     private val IDS = CARDS.map { it.first }
 

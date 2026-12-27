@@ -229,6 +229,17 @@ class CraftWatcher(private val slackMs: Long = 5_000, private val retryMs: Long 
         /** Money in the game is millions of dollars. */
         fun money(millions: Double): String = if (millions.isNaN()) "unknown" else MoneyText.rate(millions)
 
+        /** 0.5.1d3: for the "Needs you now" card. Escape capsules or captives still listed: red. Safe mode that WE set (not a hazard): amber, dismiss it for a craft kept there on purpose. */
+        fun attentionLines(data: CraftData, names: Map<Long, String>): List<AttentionLine> {
+            val out = ArrayList<AttentionLine>()
+            for (c in data.capsules) out += AttentionLine("capsules", "Escape capsules or captives", describeCapsule(c), key = "capsule:" + capsuleKey(c))
+            for ((id, event) in data.safeMode) if (event == null) {
+                val name = names[id] ?: "Craft #$id"
+                out += AttentionLine("safe", "$name is in safe mode", "You put it in safe mode. If you are keeping it there on purpose, dismiss this.", amber = true, key = "safe:$id")
+            }
+            return out
+        }
+
         private fun capsuleKey(o: JSONObject) = if (o.has("id") && !o.isNull("id")) o.get("id").toString() else "h" + o.toString().hashCode()
         private fun describeCapsule(o: JSONObject): String {
             val where = listOf("placeId", "segmentId", "destinationId", "where").firstNotNullOfOrNull { k -> o.optString(k, "").takeIf { it.isNotEmpty() } }

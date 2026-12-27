@@ -3,6 +3,7 @@ package local.solwatch.app.ui
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -11,6 +12,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
@@ -19,6 +21,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,11 +31,16 @@ import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import local.solwatch.app.data.KeyFile
 import local.solwatch.app.service.Graph
 import local.solwatch.app.service.WatchService
+import local.solwatch.app.watch.SetupSteps
 import local.solwatch.app.service.ReportCollector
 import local.solwatch.app.watch.AndroidNotifier
 import local.solwatch.app.watch.NotifyLevel
@@ -47,7 +55,7 @@ fun KeyGuideCard() {
         Text("2. Under API keys, tap Generate API key and give it a name, for example Sol Watch.")
         Text("3. Tap All to tick every section, so every alert works (a section you leave out only switches off the alerts that need it), then tap Generate.")
         Text("4. Tap Copy key. The game shows the key only once.")
-        Text("5. Come back here, paste it into the box above, tap Save key, then Check my key.")
+        Text("5. Come back here, paste it into the box above, tap Save key, then Check my key. Then finish the steps at the top of this page.")
         Text("You can revoke the key in the same place at any time.", style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -131,27 +139,93 @@ fun WatchingCard(keySaved: Boolean) {
 }
 
 /** Notification permission and the Android battery setting the watcher needs to keep running with the screen off. */
+/** The two Android permissions the Setup page asks for, read again each time the app comes back in front (they can change in Android's own settings). */
+class SetupAccess(
+    val canPost: Boolean, val unrestricted: Boolean,
+    val allowNotifications: () -> Unit, val allowBackground: () -> Unit,
+)
+
 @Composable
-fun PermissionsCard() {
+fun rememberSetupAccess(): SetupAccess {
     val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
     val notifier = remember { AndroidNotifier(context) { Graph.toneChoice } }
+    val power = remember { context.getSystemService(PowerManager::class.java) }
     var canPost by remember { mutableStateOf(notifier.canPost()) }
-    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { canPost = notifier.canPost() }
+    var unrestricted by remember { mutableStateOf(power.isIgnoringBatteryOptimizations(context.packageName)) }
+    var refused by remember { mutableStateOf(false) }
+    LaunchedEffect(owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            canPost = notifier.canPost()
+            unrestricted = power.isIgnoringBatteryOptimizations(context.packageName)
+        }
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        canPost = notifier.canPost()
+        refused = !granted
+    }
+    return SetupAccess(
+        canPost, unrestricted,
+        allowNotifications = {
+            // after a no, Android stops showing its question, and before Android 13 there is none: open the app's notification settings instead
+            if (Build.VERSION.SDK_INT >= 33 && !refused) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else openSettings(context, notificationSettings(context))
+        },
+        allowBackground = {
+            openSettings(context, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")))
+        },
+    )
+}
+
+private fun notificationSettings(context: Context): Intent =
+    if (Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+
+/** A phone without that page gets the app's own Android page instead of a crash. */
+private fun openSettings(context: Context, intent: Intent) {
+    runCatching { context.startActivity(intent) }.onFailure {
+        runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }
+    }
+}
+
+/** The first-install checklist: a tick for each finished step, a button for each open one. The Setup page hides it once all are done. */
+@Composable
+fun SetupStepsCard(steps: List<SetupSteps.Step>, access: SetupAccess) {
+    val context = LocalContext.current
+    val next = SetupSteps.next(steps)
+    val keySaved = steps.first { it.id == SetupSteps.Id.KEY }.done
+    Section(SetupSteps.title(steps)) {
+        steps.forEachIndexed { i, step ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (step.done) {
+                    Text("\u2713 ${step.id.title}", color = MaterialTheme.colorScheme.primary)
+                } else {
+                    Text("${i + 1}. ${step.id.title}", fontWeight = FontWeight.Medium)
+                    Text(step.id.why, style = MaterialTheme.typography.bodySmall)
+                    val act: (() -> Unit)? = when (step.id) {
+                        SetupSteps.Id.KEY -> null // the key box is right below
+                        SetupSteps.Id.WATCH -> ({ Graph.setWatching(context, true); WatchService.start(context) })
+                        SetupSteps.Id.NOTIFY -> access.allowNotifications
+                        SetupSteps.Id.BACKGROUND -> access.allowBackground
+                    }
+                    if (act != null) {
+                        val on = step.id != SetupSteps.Id.WATCH || keySaved
+                        if (step.id == next) Button(enabled = on, onClick = act) { Text(step.id.title) }
+                        else OutlinedButton(enabled = on, onClick = act) { Text(step.id.title) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PermissionsCard(access: SetupAccess) {
     Section("Permissions") {
-        Text(if (canPost) "Notifications: allowed." else "Notifications: not allowed yet. Without this you will see no alerts.")
-        if (!canPost && Build.VERSION.SDK_INT >= 33) {
-            Button(onClick = { askPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Allow notifications") }
-        }
-        val power = context.getSystemService(PowerManager::class.java)
-        val unrestricted = power.isIgnoringBatteryOptimizations(context.packageName)
-        Text(if (unrestricted) "Background use: allowed." else "Background use: not allowed. Android may pause the watcher when the phone sleeps.")
-        if (!unrestricted) {
-            OutlinedButton(onClick = {
-                context.startActivity(
-                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")),
-                )
-            }) { Text("Allow background use") }
-        }
+        Text(if (access.canPost) "Notifications: allowed." else "Notifications: not allowed yet. Without this you will see no alerts.")
+        if (!access.canPost) Button(onClick = access.allowNotifications) { Text("Allow notifications") }
+        Text(if (access.unrestricted) "Background use: allowed." else "Background use: not allowed. Android may pause the watcher when the phone sleeps.")
+        if (!access.unrestricted) OutlinedButton(onClick = access.allowBackground) { Text("Allow background use") }
     }
 }
 

@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import local.solwatch.app.service.EmblemDesk
 import local.solwatch.app.service.Graph
 import local.solwatch.app.watch.Backup
 import java.text.SimpleDateFormat
@@ -25,6 +26,7 @@ import java.util.Locale
 @Composable
 fun BackupCard() {
     val context = LocalContext.current
+    val emblems = remember { EmblemDesk.art(context) != null } // only versions with the Emblem builder mention them
     var message by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<String?>(null) }
 
@@ -32,7 +34,7 @@ fun BackupCard() {
         if (uri != null) {
             message = runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { it.write(Graph.backupText(context).toByteArray(Charsets.UTF_8)) }
-                "Saved. Keep the file somewhere safe: it holds your settings, notification levels and logos, not your game key."
+                "Saved. Keep the file somewhere safe: it holds your settings, notification levels${if (emblems) ", logos and saved emblems" else " and logos"}, not your game key."
             }.getOrElse { "Could not save the file: ${it.message}" }
         }
     }
@@ -47,7 +49,8 @@ fun BackupCard() {
                     if (parsed == null) problem?.message
                     else {
                         pending = text
-                        "Found a backup" + (if (parsed.savedMs > 0) " from ${TimeText.stamp(parsed.savedMs)}" else "") + ". Restoring replaces your current settings."
+                        "Found a backup" + (if (parsed.savedMs > 0) " from ${TimeText.stamp(parsed.savedMs)}" else "") + ". Restoring replaces your current settings." +
+                            if (emblems && parsed.emblems != null) " Its emblems are added; the ones on this phone stay." else ""
                     }
                 }
             }.getOrElse { "Could not read the file: ${it.message}" }
@@ -55,7 +58,7 @@ fun BackupCard() {
     }
 
     Section("Backup") {
-        Text("Save your settings, notification levels and logos to a file, and put them back later, for example on a new phone. Your game key, alert history and calendar are not included, and restoring never starts the watcher.")
+        Text("Save your settings, notification levels${if (emblems) ", logos and saved emblems" else " and logos"} to a file, and put them back later, for example on a new phone. Your game key, alert history and calendar are not included, and restoring never starts the watcher.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 pending = null

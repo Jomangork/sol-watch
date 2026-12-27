@@ -199,4 +199,20 @@ class HazardsTest {
         val c = GameClock(1_800_000_000_000L, 12_160.0, 24.0)
         assertTrue(w.update(s, ctx(), c, c.realMsFor(12_160.0)).isEmpty())
     }
+
+    @Test
+    fun theCardListsARepairDeadlineWithinAWeekAmberThenRedInTheLastDay() {
+        val w = HazardWatcher()
+        // timeScale 24: one game day is one real hour, so 168 game days is a real week
+        w.update(state(damage = listOf(hit(1, 2, deadline = 12_100.0))), ctx(), clock, at(12_000.0))
+        assertTrue("100 hours away: amber", w.attentionLines(clock, at(12_000.0)).single().amber)
+        val soon = w.attentionLines(clock, at(12_090.0)).single()
+        assertEquals("10 hours away: red", false, soon.amber)
+        assertEquals("repair:1", soon.id)
+        assertTrue("passed: gone", w.attentionLines(clock, at(12_101.0)).isEmpty())
+        val far = HazardWatcher()
+        far.update(state(damage = listOf(hit(1, 2, deadline = 12_400.0))), ctx(), clock, at(12_000.0))
+        assertTrue("more than a week away: not listed", far.attentionLines(clock, at(12_000.0)).isEmpty())
+        assertTrue(w.attentionLines(null, at(12_000.0)).isEmpty())
+    }
 }

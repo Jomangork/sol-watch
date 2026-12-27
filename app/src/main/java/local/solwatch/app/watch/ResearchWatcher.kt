@@ -76,7 +76,10 @@ class ResearchWatcher(
         val startedNew = job != null && (techId != currentTechId || job.startDay != currentStartDay)
         val startText = if (startedNew && job != null) {
             val hours = job.completeDay - job.startDay
-            "Started ${names.name(job.techId)}.${if (hours.isNaN()) "" else " Done in ${durationText(hours)}."}"
+            val left = job.completeDay - gameNow
+            // 0.5.1d8: a project the game moved up from the second slot began long ago: say what is left, not its full length
+            if (!job.startDay.isNaN() && gameNow - job.startDay > 0.25 && !left.isNaN() && left > 0) "Already running: ${names.name(job.techId)}. About ${durationText(left)} left."
+            else "Started ${names.name(job.techId)}.${if (hours.isNaN()) "" else " Done in ${durationText(hours)}."}"
         } else null
         var startMerged = false
 

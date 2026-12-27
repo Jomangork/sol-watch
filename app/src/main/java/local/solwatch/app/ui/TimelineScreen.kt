@@ -67,7 +67,7 @@ private sealed class Ahead(val atMs: Long) {
  * first; Month = the month grid. Saved state (calendar, reminders, own dates) is read and written exactly as the Calendar did.
  */
 @Composable
-fun TimelineScreen(padding: PaddingValues) {
+fun TimelineScreen(padding: PaddingValues, backTo: String? = null, onBack: () -> Unit = {}) {
     val context = LocalContext.current
     val entries by Graph.calendar
     val forecasts by Graph.forecasts
@@ -119,6 +119,7 @@ fun TimelineScreen(padding: PaddingValues) {
     Column(Modifier.padding(padding)) {
         // Pinned header: stays put while the list scrolls
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (backTo != null) androidx.compose.material3.TextButton(onClick = onBack) { Text("Back to $backTo") }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Alerts", style = MaterialTheme.typography.headlineSmall)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {

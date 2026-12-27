@@ -19,7 +19,7 @@ fun SolWatchTheme(look: LookSettings = LookSettings(), content: @Composable () -
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val accent = Color(0xFF000000.toInt() or Accents.byId(look.accent).rgb)
+    val accent = Color(0xFF000000.toInt() or look.accentRgb)
     val colors = if (dark) {
         darkColorScheme(
             primary = accent,

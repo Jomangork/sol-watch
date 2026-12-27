@@ -10,7 +10,7 @@ class IntelTest {
     private val clock = GameClock(1_000_000_000L, 12000.0, 24.0) // 1 game day = 1 real hour
     private val now = 1_000_000_000L
     private val names = mapOf(1L to "Us", 15L to "Random Sums", 42L to "UEG Navy", 67L to "Dynamics Reaction")
-    private val kinds = mapOf(42L to "navy", 15L to "independent", 67L to "independent")
+    private val kinds = mapOf(42L to "navy")
     private val units = mapOf("corvette" to "Corvette", "cruiser" to "Cruiser")
     private val places = mapOf("leo" to "LEO", "mars" to "Mars high")
 
@@ -105,6 +105,47 @@ class IntelTest {
         assertEquals(false, Intel.isNpc(15, "Random Sums", emptyMap()))
     }
 
+    @Test fun fourGroupsCorpsNaviesNpcAndHoldouts() {
+        val k = mapOf(5L to "independent", 42L to "navy", 88L to Intel.PLAYER_NAVY, 97L to "pirate", 113L to "exchange")
+        assertEquals(Intel.CORP, Intel.groupOf(15, "Random Sums", k))
+        assertEquals(Intel.NPC, Intel.groupOf(42, "UEG Navy", k))
+        assertEquals(Intel.NAVY, Intel.groupOf(88, "[SOLHQ] Navy", k))
+        assertEquals(Intel.NPC, Intel.groupOf(97, "The Ashen Fleet", k))
+        assertEquals(Intel.NPC, Intel.groupOf(113, "[UEG] Exchange", k))
+        assertEquals(Intel.HOLDOUT, Intel.groupOf(5, "Maeldel Logistics and Services", k))
+        assertEquals("Halcyon has no kind in the game's list: its name decides", Intel.NPC, Intel.groupOf(100, "Halcyon Arms Exchange", k))
+        assertEquals(Intel.NPC, Intel.groupOf(100, "Halcyon Arms Exchange", emptyMap()))
+    }
+
+    @Test fun theCompanyListSplitsPlayerNaviesFromFactionNavies() {
+        val body = """{"companies":[{"id":42,"name":"UEG Navy","kind":"navy","navyOf":null},{"id":88,"name":"[SOLHQ] Navy","kind":"navy","navyOf":1},
+          {"id":5,"name":"Maeldel","kind":"independent"},{"id":15,"name":"Random Sums"}]}"""
+        val k = CombatParse.companyKinds(body)
+        assertEquals("navy", k[42L]); assertEquals(Intel.PLAYER_NAVY, k[88L]); assertEquals("independent", k[5L]); assertNull(k[15L])
+    }
+
+    @Test fun rowsCarryTheirGroupThroughSavingAndOldRowsFallBackToNpcOrCorp() {
+        val nm = names + (5L to "Maeldel") + (88L to "[SOLHQ] Navy")
+        val k = mapOf(5L to "independent", 88L to Intel.PLAYER_NAVY, 42L to "navy")
+        val b = """{"fleets":[{"companyId":5,"placeId":"leo","units":{"cruiser":1}},{"companyId":88,"placeId":"leo","units":{"cruiser":1}},{"companyId":42,"placeId":"leo","units":{"cruiser":1}},{"companyId":15,"placeId":"leo","units":{"cruiser":1}}]}"""
+        val v = Intel.build(b, 1L, nm, k, units, places, clock, now)
+        assertEquals(mapOf("Maeldel" to Intel.HOLDOUT, "[SOLHQ] Navy" to Intel.NAVY, "UEG Navy" to Intel.NPC, "Random Sums" to Intel.CORP), v.parked.associate { it.company to it.group })
+        assertEquals(v.parked.map { it.group }, Intel.parse(Intel.toJson(v))!!.parked.map { it.group })
+        val old = """{"at":1,"parked":[{"id":42,"co":"UEG Navy","npc":true,"t":"x","ms":null},{"id":15,"co":"Random Sums","npc":false,"t":"y","ms":null}]}"""
+        assertEquals(listOf(Intel.NPC, Intel.CORP), Intel.parse(old)!!.parked.map { it.group })
+    }
+
+    @Test fun lastConflictLineGivesTheRealDateOrIsQuietWhenSomethingJustHappened() {
+        val z = java.time.ZoneId.of("UTC")
+        val day = 24 * 3_600_000L
+        val t = java.time.ZonedDateTime.of(2026, 12, 16, 15, 42, 0, 0, z).toInstant().toEpochMilli()
+        val fight = IntelRow(1, "A", false, "x", t)
+        assertEquals("Last conflict: 16 Dec, 3:42 PM (4d 18h ago)", Intel.lastConflictLine(listOf(fight), t + 4 * day + 18 * 3_600_000L, z))
+        assertNull("a fight in the last 24 hours needs no line", Intel.lastConflictLine(listOf(fight), t + 3_600_000L, z))
+        assertEquals("No conflicts seen yet", Intel.lastConflictLine(emptyList(), t, z))
+        assertEquals("16 Dec, 3:42 PM", Intel.stamp(t, z))
+    }
+
     @Test fun theViewSurvivesSavingAndLoading() {
         val v = view()
         val back = Intel.parse(Intel.toJson(v))
@@ -130,7 +171,7 @@ class IntelTest {
         val fight = v.fights.first()
         assertEquals("Mars high", Intel.lead(fight))
         assertEquals("Attacked Random Sums", fight.units)
-        assertTrue(Intel.status("fight", fight, now).endsWith(" ago"))
+        assertTrue(Intel.status("fight", fight, now).contains(" ago \u00b7 "))
     }
 
     @Test fun rowsSavedBeforeD53FallBackToTheirSentence() {

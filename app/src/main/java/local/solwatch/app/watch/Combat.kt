@@ -206,14 +206,27 @@ object CombatParse {
     /** `/discoveries`: true when we are marked hostile to any alliance (`hostileTo`, while the marks run). */
     fun markedHostile(body: String): Boolean = (JSONObject(body).optJSONArray("hostileTo")?.length() ?: 0) > 0
 
-    /** d43: `/companies` `kind` per company id (navy, pirate, exchange, independent, ...), for the Intel NPC / Corps split. */
+    /** d43: `/companies` `kind` per company id (navy, pirate, exchange, independent, ...), for the Intel Corps / Navies / NPC / Holdouts split. */
     fun companyKinds(body: String): Map<Long, String> {
         val arr = JSONObject(body).optJSONArray("companies") ?: return emptyMap()
         val out = LinkedHashMap<Long, String>()
         for (i in 0 until arr.length()) {
             val c = arr.optJSONObject(i) ?: continue
-            val k = c.optString("kind", "")
+            var k = c.optString("kind", "")
+            // 0.5.1d1: a navy an alliance owns (`navyOf` is its alliance) is run by players; faction navies have navyOf null
+            if (k == "navy" && c.has("navyOf") && !c.isNull("navyOf")) k = Intel.PLAYER_NAVY
             if (c.has("id") && k.isNotEmpty() && k != "null") out[c.optLong("id")] = k
+        }
+        return out
+    }
+
+    /** `/companies`: whether each company is dark. Only `status` says so; `away`, no alliance and no income also happen to active ones. */
+    fun companyDark(body: String): Map<Long, Boolean> {
+        val arr = JSONObject(body).optJSONArray("companies") ?: return emptyMap()
+        val out = LinkedHashMap<Long, Boolean>()
+        for (i in 0 until arr.length()) {
+            val c = arr.optJSONObject(i) ?: continue
+            if (c.has("id")) when (c.optString("status")) { "abandoned" -> out[c.optLong("id")] = true; "active" -> out[c.optLong("id")] = false }
         }
         return out
     }

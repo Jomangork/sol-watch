@@ -164,7 +164,7 @@ class SolWidget : AppWidgetProvider() {
             val look = Graph.look
             val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val dark = when (look.mode) { ThemeMode.DARK -> true; ThemeMode.LIGHT -> false; ThemeMode.SYSTEM -> night }
-            return Palette(dark, 0xFF000000.toInt() or Accents.byId(look.accent).rgb)
+            return Palette(dark, 0xFF000000.toInt() or look.accentRgb)
         }
 
         /** The widget at [heightDp] by [widthDp]. For the large size it draws each candidate (see [WidgetFit.steps]) and keeps the first whose MEASURED height fits. */
@@ -562,7 +562,11 @@ class SolWidget : AppWidgetProvider() {
                 views.setTextViewText(rr, rpRateText)
                 views.setTextColor(rr, if (flareOn != null) flareOrange else p.rp)
                 views.setViewVisibility(ri, if (glance.rp == null) View.GONE else View.VISIBLE)
-                views.setInt(ri, "setColorFilter", if (flareOn != null) flareOrange else p.rp)
+                // 0.5.1d5: half-filled in a flare, bubbles while a job runs, a cork while idle (d6: the Dev page can force one)
+                val flask = local.solwatch.app.ui.FlaskForce.state
+                    ?: local.solwatch.app.watch.Flask.pick(flareOn != null, glance.research != null || (glance.slot2 && glance.research2 != null))
+                views.setInt(ri, "setColorFilter", if (local.solwatch.app.ui.FlaskForce.isFlare(flask)) flareOrange else p.rp)
+                views.setImageViewResource(ri, local.solwatch.app.ui.FlaskIcons.res(flask))
                 if (suffix == 1) {
                     // side by side the box is narrow: very large figures get a smaller font instead of being cut
                     val size = when { moneyText.length + rpText.length >= 17 -> 12f; moneyText.length + rpText.length >= 14 -> 14f; else -> 16f }

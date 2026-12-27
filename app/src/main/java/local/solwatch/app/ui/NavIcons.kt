@@ -6,7 +6,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 
-/** The four bottom-bar icons, simple 24 x 24 outlines drawn from path data (no icon library needed). */
+/** The icons of the bottom bar and the More page, simple 24 x 24 outlines drawn from path data (no icon library needed). */
 object NavIcons {
     private fun icon(name: String, path: String): ImageVector =
         ImageVector.Builder(name = name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
@@ -89,6 +89,23 @@ object NavIcons {
     /** A clock with a turning-back arrow: the history. */
     val History: ImageVector by lazy {
         icon("history", "M13,3c-4.97,0 -9,4.03 -9,9H1l3.89,3.89 0.07,0.14L9,12H6c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7c-1.93,0 -3.68,-0.79 -4.94,-2.06l-1.42,1.42C8.27,19.99 10.51,21 13,21c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9zM12,8v5l4.28,2.54 0.72,-1.21 -3.5,-2.08V8H12z")
+    }
+
+    /** A rocket: the Kit planner. */
+    val Kit: ImageVector by lazy {
+        icons("kit",
+            "eo:M12,2C15,4.5 16,8 16,11L18.5,14V18L15,16.5H9L5.5,18V14L8,11C8,8 9,4.5 12,2zM12,7.5a1.8,1.8 0 1,0 0.01,0z",
+            "M10,18H14L12,22z")
+    }
+
+    /** A shield with a star: the Emblem builder. */
+    val Emblem: ImageVector by lazy {
+        icons("emblem", "eo:M12,1L3,5v6c0,5.5 3.8,10.7 9,12 5.2,-1.3 9,-6.5 9,-12V5L12,1zM12,6l1.5,3.6 3.9,0.3 -3,2.5 0.9,3.8L12,14.2l-3.3,2 0.9,-3.8 -3,-2.5 3.9,-0.3z")
+    }
+
+    /** Three dots: the More page. */
+    val More: ImageVector by lazy {
+        icon("more", "M3,12a2,2 0 1,0 4,0a2,2 0 1,0 -4,0zM10,12a2,2 0 1,0 4,0a2,2 0 1,0 -4,0zM17,12a2,2 0 1,0 4,0a2,2 0 1,0 -4,0z")
     }
 
     /** A folded map: the live map (dev build). */

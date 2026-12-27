@@ -55,10 +55,12 @@ private fun fmt(x: Double?): String = x?.let { if (it == Math.rint(it)) it.toLon
 fun KitPlannerCard(
     settings: KitSettings, open: Boolean, masses: Map<String, Double>, upkeepPerLevel: Double?, hasSites: Boolean,
     onOpen: (Boolean) -> Unit, onChange: (KitSettings) -> Unit,
+    /** The Kit planner page: no plot behind it, so no fold-out title and no estimate from our sites. */
+    standalone: Boolean = false,
 ) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Column(Modifier.fillMaxWidth().clickable { onOpen(!open) }) {
+            if (!standalone) Column(Modifier.fillMaxWidth().clickable { onOpen(!open) }) {
                 Text("Kit planner", style = MaterialTheme.typography.titleMedium)
                 if (!open) Text("Tap to plan a shipment: kit, supplies and tonnage.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -134,6 +136,7 @@ fun KitPlannerCard(
                         Text("Mechanical supplies")
                         Text(
                             when {
+                                r.mechanicalT == null && standalone -> "Not counted: type a figure above. For an estimate, open the plot in Plans."
                                 r.mechanicalT == null && !hasSites -> "No sites here to learn from: type a figure above."
                                 r.mechanicalT == null -> "Type a figure above or choose standard kits."
                                 r.mechanicalEstimated -> "Estimate: our own sites' upkeep per level, one level per standard kit, ${settings.bufferDays} real days"

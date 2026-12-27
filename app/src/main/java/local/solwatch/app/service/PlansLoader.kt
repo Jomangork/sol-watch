@@ -67,6 +67,15 @@ object PlansLoader {
         }
     }
 
+    /** `/reference/goods` alone, for the Kit planner page (blocking): the body, or plain words saying why not. One read, and none when it is already here. */
+    fun loadGoods(context: Context): Pair<String?, String?> {
+        (cached?.goods ?: goodsOnly)?.let { return it to null }
+        val api = newApi(context) ?: return null to NO_KEY
+        return reader(api)("/reference/goods").also { r -> r.first?.let { goodsOnly = it } }
+    }
+
+    @Volatile private var goodsOnly: String? = null
+
     /** The three live replies the pillar checklist needs for one place. */
     class PlaceReads(val industry: String, val flows: String, val company: String, val readAtMs: Long, val clock: String? = null)
 

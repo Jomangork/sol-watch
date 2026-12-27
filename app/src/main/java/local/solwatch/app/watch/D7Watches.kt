@@ -34,7 +34,7 @@ class Research2Watch(private val store: Store? = null) {
 
     private fun label(names: TechNames, id: String) = if (id.startsWith("investigation")) "The failure investigation" else names.name(id)
 
-    fun update(job2: ResearchJob?, names: TechNames, clock: GameClock?, nowMs: Long): List<Alert> {
+    fun update(job2: ResearchJob?, names: TechNames, clock: GameClock?, nowMs: Long, job1: ResearchJob? = null): List<Alert> {
         val out = ArrayList<Alert>()
         val day = clock?.gameDayAt(nowMs) ?: 0.0
         if (seeded) {
@@ -42,7 +42,19 @@ class Research2Watch(private val store: Store? = null) {
             val same = job2 != null && job2.techId == before && job2.startDay == startDay
             if (before != null && !same) {
                 val what = label(names, before)
-                if (job2 == null) {
+                // 0.5.1d8: when the first project finishes, the game moves the second one UP into the first slot (same tech and start day), it did not finish
+                val movedUp = job1 != null && job1.techId == before && job1.startDay == startDay
+                if (movedUp) {
+                    val left = job1?.completeDay?.let { it - day }?.takeIf { !it.isNaN() && it > 0 }
+                    val leftText = if (left != null) " About ${ResearchWatcher.durationText(left)} left." else ""
+                    if (job2 == null) {
+                        out += Alert(
+                            "research2_done", Priority.NORMAL, "Second research slot is free",
+                            "$what moved up into the first slot.$leftText The second slot is empty: pick a project for it.",
+                            day, nowMs, "research2:movedup:$before:${startDay ?: 0.0}", "research check", "Research",
+                        )
+                    }
+                } else if (job2 == null) {
                     out += Alert(
                         "research2_done", Priority.NORMAL, "Second research slot is idle",
                         "$what in the second slot is done or stopped, and the slot is empty now. Pick the next project.",

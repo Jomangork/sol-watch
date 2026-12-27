@@ -115,11 +115,11 @@ class D55Test {
     }
 
     // ---- item 10
-    @Test fun underOnePercentIsStoppedAndASingleSiteBodyIsJustTheReason() {
+    @Test fun makingNothingIsStoppedAndASingleSiteBodyIsJustTheReason() { // d7: was "under 1% is stopped"; a trickle is now just slowed
         val w = SiteWatcher()
         w.read(0, emptyList())
-        w.read(5, listOf(site(1, "power", output = 0.4)))
-        val a = w.read(10, listOf(site(1, "power", output = 0.4))).single()
+        w.read(5, listOf(site(1, "power", output = 0.0)))
+        val a = w.read(10, listOf(site(1, "power", output = 0.0))).single()
         assertEquals("site_stopped", a.kind)
         assertEquals("Refinery (Aluminium) stopped at Callisto B", a.title)
         assertEquals("Not enough power.", a.text)

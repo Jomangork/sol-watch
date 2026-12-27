@@ -53,9 +53,9 @@ object StatusLines {
 
 /** d34: money amounts on Home. */
 object MoneyText {
-    /** Balance: "$217B", "$950M", "$12.30T". */
+    /** Balance: "$217B", "$950M", "$2.67T" (trillions from $1,000B up, 0.5.1d9). */
     fun amount(millions: Double): String = when {
-        millions >= 10_000_000 -> String.format(java.util.Locale.ROOT, "$%.2fT", millions / 1_000_000)
+        millions >= 999_500 -> String.format(java.util.Locale.ROOT, "$%.2fT", millions / 1_000_000)
         millions >= 1_000 -> String.format(java.util.Locale.ROOT, "$%.0fB", millions / 1_000)
         else -> String.format(java.util.Locale.ROOT, "$%.0fM", millions)
     }

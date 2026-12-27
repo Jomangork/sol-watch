@@ -27,6 +27,24 @@ class IndustrySitesTest {
     ) = update(sites, keeps, stock, crew, names, places, clock, start + atMin * min)
 
     @Test
+    fun aTrickleOfOutputIsNotStoppedAndPowerHeldSitesAtAWellPoweredPlaceAreLeftToThePowerAlert() {
+        // Asgard, 24 Dec 2026: demand-limited sites made 0.08% to 0.98% of an inflated nominal and were called "stopped"
+        val w = SiteWatcher()
+        val trickle = site(1, nominal = 4212.0, output = 25.8, held = "power", limiting = "")
+        val none = site(2, nominal = 100.0, output = 0.0, held = "power", limiting = "")
+        val share = mapOf("callisto/b" to 0.97)
+        fun read(at: Long, share: Map<String, Double>) = w.update(listOf(trickle, none), emptyMap(), emptyMap(), null, names, places, clock, start + at * min, emptyList(), emptyList(), share)
+        read(0, share)
+        read(5, share)
+        assertTrue("97% power: no site list", read(10, share).isEmpty())
+        // a real shortage (50%): the dead site is listed, the producing one is slowed, never "stopped"
+        val low = mapOf("callisto/b" to 0.5)
+        read(15, low); val a = read(20, low)
+        assertTrue(a.toString(), a.isNotEmpty() && a.none { it.text.contains("Steel") })
+        assertTrue(a.none { it.title.contains("stopped") && it.text.contains("4,212") })
+    }
+
+    @Test
     fun parseReadsSitesAndCrew() {
         val sites = SitesParse.sites(
             """{"sites":[{"siteId":461,"placeId":"atacama","kind":"refinery","goodId":"lithium","nominalPerDay":1940,"outputPerDay":1535.2,"heldBy":"input","limitingGood":"lithium_ore"},

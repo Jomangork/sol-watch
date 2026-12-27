@@ -142,7 +142,7 @@ internal fun Holder.label() = when (this) {
  * The plan itself (pillars, steps) is not built yet: the chosen plot is shown in a card so the picker can be tried.
  */
 @Composable
-fun PlansScreen(padding: PaddingValues) {
+fun PlansScreen(padding: PaddingValues, backTo: String? = null, onBack: () -> Unit = {}) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var source by rememberSaveable { mutableStateOf(PlotSource.OURS.name) }
@@ -235,7 +235,7 @@ fun PlansScreen(padding: PaddingValues) {
     val kitMasses = remember(data) { KitPlanner.masses(data?.goods) }
 
     TopList(padding) {
-        item { Text("Plans", style = MaterialTheme.typography.headlineMedium) }
+        item { PageTitle("Plans", backTo, onBack) }
         item {
             Text(
                 "Pick a plot to plan. The steps (what to build, in what order) come next; you get the picker, the self-sustained check, the kit planner and the phases.",

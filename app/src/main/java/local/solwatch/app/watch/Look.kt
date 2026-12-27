@@ -18,27 +18,77 @@ object Accents {
         Accent("violet", "Violet", 0xB388FF),
         Accent("rose", "Rose", 0xF48FB1),
         Accent("gold", "Gold", 0xE8C050),
+        Accent("orange", "Orange", 0xFF9A3C),
         Accent("mint", "Mint", 0x69DB9B),
     )
-    const val DEFAULT = "gold"
+    /** 0.6.0: Standard for anyone who never chose a colour (it was Gold up to 0.5.0). A saved choice is kept. */
+    const val DEFAULT = "standard"
+    /** 0.5.1d4: the id of the colour the user typed in; its value is [LookSettings.customRgb]. */
+    const val CUSTOM = "custom"
+    const val CUSTOM_START = 0xFF8800
     fun byId(id: String?): Accent = all.firstOrNull { it.id == id } ?: all.first { it.id == DEFAULT }
+
+    /** "FF8800", "#ff8800" or "f80" (three digits) as 0xRRGGBB; null when it is not a colour. */
+    fun parseHex(text: String?): Int? {
+        val t = text.orEmpty().trim().removePrefix("#").lowercase()
+        val full = when (t.length) {
+            3 -> t.map { "$it$it" }.joinToString("")
+            6 -> t
+            else -> return null
+        }
+        if (!full.all { it in '0'..'9' || it in 'a'..'f' }) return null
+        return full.toInt(16)
+    }
+
+    /** How light a colour looks, 0 (black) to 1 (white): a plain weighted mix of red, green and blue. */
+    fun lightness(rgb: Int): Double = (0.2126 * ((rgb shr 16) and 255) + 0.7152 * ((rgb shr 8) and 255) + 0.0722 * (rgb and 255)) / 255.0
+
+    const val MIN_LIGHT = 0.42
+    const val MAX_LIGHT = 0.88
+
+    /** A typed colour kept readable: too dark is lightened and too bright is darkened until it sits in [MIN_LIGHT]..[MAX_LIGHT]. */
+    fun readable(rgb: Int): Int {
+        var c = rgb and 0xFFFFFF
+        var n = 0
+        while (lightness(c) < MIN_LIGHT && n++ < 40) c = blend(c, 0xFFFFFF, 0.08)
+        while (lightness(c) > MAX_LIGHT && n++ < 80) c = blend(c, 0x000000, 0.08)
+        return c
+    }
+
+    private fun blend(a: Int, b: Int, t: Double): Int {
+        fun ch(shift: Int): Int {
+            val x = (a shr shift) and 255
+            val y = (b shr shift) and 255
+            return (x + (y - x) * t).toInt().coerceIn(0, 255)
+        }
+        return (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
+    fun hex(rgb: Int): String = "%06X".format(java.util.Locale.ROOT, rgb and 0xFFFFFF)
 }
 
-/** What the user picked on the Look page. Unknown or missing values fall back to Dark, Gold, phone clock. */
+/** What the user picked on the Look page. Unknown or missing values fall back to Dark, Standard, phone clock. */
 data class LookSettings(
     val mode: ThemeMode = ThemeMode.DARK,
     val accent: String = Accents.DEFAULT,
     val clock: ClockMode = ClockMode.PHONE,
+    /** 0.5.1d4: the colour used when [accent] is [Accents.CUSTOM] (0xRRGGBB). */
+    val customRgb: Int = Accents.CUSTOM_START,
 ) {
-    fun toJson(): String = JSONObject().put("mode", mode.name).put("accent", accent).put("clock", clock.name).toString()
+    /** The accent colour in use (0xRRGGBB), whether it is a named one or the typed-in one. */
+    val accentRgb: Int get() = if (accent == Accents.CUSTOM) Accents.readable(customRgb) else Accents.byId(accent).rgb
+    val accentLabel: String get() = if (accent == Accents.CUSTOM) "Custom #${Accents.hex(customRgb)}" else Accents.byId(accent).label
+
+    fun toJson(): String = JSONObject().put("mode", mode.name).put("accent", accent).put("clock", clock.name).put("custom", customRgb).toString()
 
     companion object {
         fun fromJson(json: String?): LookSettings {
             val o = runCatching { JSONObject(json ?: return LookSettings()) }.getOrNull() ?: return LookSettings()
             return LookSettings(
                 mode = ThemeMode.values().firstOrNull { it.name == o.optString("mode") } ?: ThemeMode.DARK,
-                accent = Accents.byId(o.optString("accent")).id,
+                accent = if (o.optString("accent") == Accents.CUSTOM) Accents.CUSTOM else Accents.byId(o.optString("accent")).id,
                 clock = ClockMode.values().firstOrNull { it.name == o.optString("clock") } ?: ClockMode.PHONE,
+                customRgb = o.optInt("custom", Accents.CUSTOM_START) and 0xFFFFFF,
             )
         }
     }

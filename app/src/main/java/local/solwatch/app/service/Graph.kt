@@ -83,6 +83,8 @@ object Graph {
     val deepLink = mutableStateOf<local.solwatch.app.watch.Route?>(null)
     /** d13 (dev build): a place id the Map tab should fly to and open (set by a Home card, cleared by the Map tab). */
     val mapTarget = mutableStateOf<String?>(null)
+    /** Counts key saves and removals; the Map tab compares it to drop its "gave up" stop and its 10-minute wait. */
+    val keyVersion = androidx.compose.runtime.mutableIntStateOf(0)
     /** d36: the keys of the alert(s) whose full text is open (set by a notification, a Timeline or Home row or the widget; MainActivity shows the dialog and sets it back to null). */
     val alertView = mutableStateOf<List<String>?>(null)
     /** Set by a route that opens the Timeline: its view and chip, with the search cleared. The Timeline screen takes it and sets it back to null. */
@@ -240,6 +242,7 @@ object Graph {
     fun keyChanged(context: Context) {
         local.solwatch.app.data.RejectedKeyMemory.persistent(context.applicationContext).forget()
         api(context).resetPauses()
+        keyVersion.intValue++
     }
     private var book: CalendarBook? = null
 
@@ -298,16 +301,28 @@ object Graph {
         policyState.value = notifyPolicy
     }
 
-    /** The backup text: settings, notification levels and any chosen logo pictures. No key, no history. */
+    /** The order of the screens on the bar and the More page (`watch/NavOrder.kt`); changing it redraws the bar at once. */
+    val navOrder = mutableStateOf(local.solwatch.app.watch.NavOrder.DEFAULT)
+
+    fun loadNavOrder(context: Context) {
+        navOrder.value = local.solwatch.app.watch.NavOrder.parse(runCatching { store(context).loadState(local.solwatch.app.watch.NavOrder.STATE) }.getOrNull())
+    }
+
+    fun setNavOrder(context: Context, order: List<String>) {
+        navOrder.value = order
+        runCatching { store(context).saveState(local.solwatch.app.watch.NavOrder.STATE, local.solwatch.app.watch.NavOrder.save(order)) }
+    }
+
+    /** The backup text: settings, notification levels and any chosen logo pictures and saved emblems. No key, no history. */
     fun backupText(context: Context): String {
         val s = store(context)
         val images = listOf(Logos.COMPANY, Logos.ALLIANCE).mapNotNull { slot ->
             Logos.imageBytes(context, slot)?.let { slot to android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }
         }.toMap()
-        return Backup.make(s.loadState(SETTINGS) ?: "{}", s.loadState(NOTIFY), images, System.currentTimeMillis())
+        return Backup.make(s.loadState(SETTINGS) ?: "{}", s.loadState(NOTIFY), images, System.currentTimeMillis(), s.loadState(local.solwatch.app.watch.NavOrder.STATE), EmblemDesk.forBackup(context), EmblemDesk.foldersForBackup(context))
     }
 
-    /** Replaces the settings with a backup's. Returns a plain message for the screen. */
+    /** Replaces the settings with a backup's and adds its emblems (none on the phone is changed). Returns a plain message for the screen. */
     fun restoreBackup(context: Context, text: String): String {
         val (parsed, problem) = Backup.parse(text)
         if (parsed == null) return problem?.message ?: "That file is not a Sol Watch backup."
@@ -319,10 +334,13 @@ object Graph {
         }
         saveSettings(s)
         s.saveState(NOTIFY, notifyPolicy.toJson())
+        parsed.navOrder?.let { setNavOrder(context, local.solwatch.app.watch.NavOrder.parse(it)) }
+        parsed.emblemFolders?.let { EmblemDesk.foldersFromBackup(context, it) }
+        val emblems = parsed.emblems?.let { EmblemDesk.addFromBackup(context, it) }.orEmpty()
         logoVersion.value += 1
         SolWidget.refresh(context, force = true)
         return "Restored. Your settings, notification levels and logos are back" +
-            (if (parsed.savedMs > 0) " (backup made ${local.solwatch.app.ui.TimeText.stamp(parsed.savedMs)})." else ".")
+            (if (parsed.savedMs > 0) " (backup made ${local.solwatch.app.ui.TimeText.stamp(parsed.savedMs)})." else ".") + emblems
     }
 
     private var ownDatesBook: local.solwatch.app.watch.OwnDates? = null

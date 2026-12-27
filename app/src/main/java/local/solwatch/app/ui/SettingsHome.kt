@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import local.solwatch.app.data.KeyFile
+import local.solwatch.app.watch.SetupSteps
 import local.solwatch.app.service.Graph
 import local.solwatch.app.watch.Accents
 
@@ -39,8 +40,18 @@ private enum class Page(val title: String, val parent: Page?) {
     CHECKS("Checks", HOME),
     WIDGET("Phone widget", HOME),
     HOMELAYOUT("Home tab", HOME),
+    NAV("Tabs and More", HOME),
     DATA("Data", HOME),
     DEV("DEV", HOME), // dev build only: mock-ups with fake data
+}
+
+/** The title of a screen that can be opened from another one: "Back to [backTo]" above it, or only the title when it is on the bar. */
+@Composable
+fun PageTitle(title: String, backTo: String?, onBack: () -> Unit) {
+    Column {
+        if (backTo != null) TextButton(onClick = onBack) { Text("Back to $backTo") }
+        Text(title, style = MaterialTheme.typography.headlineMedium)
+    }
 }
 
 /** A Settings page: a Back button, the title, then the page's items. The system Back button works too. */
@@ -60,7 +71,7 @@ fun SettingsPage(padding: PaddingValues, title: String, onBack: () -> Unit, cont
 
 /** Settings: a list of rows, each with a one-line summary of what is set now. Tap a row to open its page. */
 @Composable
-fun SettingsScreen(padding: PaddingValues, startPage: String? = null, onStartPageUsed: () -> Unit = {}) {
+fun SettingsScreen(padding: PaddingValues, startPage: String? = null, backTo: String? = null, onBack: () -> Unit = {}, onStartPageUsed: () -> Unit = {}) {
     var page by rememberSaveable { mutableStateOf(Page.HOME.name) }
     val context = androidx.compose.ui.platform.LocalContext.current
     var keySaved by remember { mutableStateOf(KeyFile(context).exists()) }
@@ -69,13 +80,17 @@ fun SettingsScreen(padding: PaddingValues, startPage: String? = null, onStartPag
         if (startPage != null) { page = startPage; onStartPageUsed() }
     }
     val current = Page.valueOf(page)
+    val access = rememberSetupAccess()
+    val running by Graph.running
+    val steps = SetupSteps.list(keySaved, running, access.canPost, access.unrestricted)
     val up = { page = (current.parent ?: Page.HOME).name }
     when (current) {
-        Page.HOME -> SettingsHome(padding) { page = it.name }
+        Page.HOME -> SettingsHome(padding, backTo, onBack) { page = it.name }
         Page.SETUP -> SettingsPage(padding, current.title, up) {
+            if (SetupSteps.show(steps)) item { SetupStepsCard(steps, access) }
             item { KeyCard(keySaved) { keySaved = it } }
             if (!keySaved) item { KeyGuideCard() }
-            item { PermissionsCard() }
+            item { PermissionsCard(access) }
             item { WatchingCard(keySaved) }
             item { PowerCard() }
         }
@@ -103,6 +118,9 @@ fun SettingsScreen(padding: PaddingValues, startPage: String? = null, onStartPag
         }
         Page.HOMELAYOUT -> SettingsPage(padding, current.title, up) {
             item { HomeLayoutCard() }
+        }
+        Page.NAV -> SettingsPage(padding, current.title, up) {
+            item { NavOrderCard() }
         }
         Page.DEV -> SettingsPage(padding, current.title, up) {
             item { DevLabCard() }
@@ -146,7 +164,7 @@ private fun MyAlertsLinkCard(open: () -> Unit) {
 }
 
 @Composable
-private fun SettingsHome(padding: PaddingValues, open: (Page) -> Unit) {
+private fun SettingsHome(padding: PaddingValues, backTo: String?, onBack: () -> Unit, open: (Page) -> Unit) {
     val context = LocalContext.current
     remember { Graph.store(context) } // loads the saved settings
     val quiet by Graph.quietState
@@ -155,10 +173,11 @@ private fun SettingsHome(padding: PaddingValues, open: (Page) -> Unit) {
     val look by Graph.lookState
     val widget by Graph.widgetState
     val keySaved = remember { KeyFile(context).exists() }
+    val order by Graph.navOrder
 
-    val rows = listOf(
+    val rows = listOfNotNull(
         Triple(Page.SETUP, "Setup", if (keySaved) "Key saved" else "No key yet: add one here"),
-        Triple(Page.LOOK, "Look", "${look.mode.label}, ${Accents.byId(look.accent).label}"),
+        Triple(Page.LOOK, "Look", "${look.mode.label}, ${look.accentLabel}"),
         Triple(
             Page.NOTIFY, "Notify",
             if (quiet.enabled) "Quiet ${TimeText.minuteOfDay(quiet.startMin)} to ${TimeText.minuteOfDay(quiet.endMin)}" else "Quiet hours off",
@@ -166,10 +185,11 @@ private fun SettingsHome(padding: PaddingValues, open: (Page) -> Unit) {
         Triple(Page.CHECKS, "Checks", "Wi-Fi: ${(network.wifi.preset?.name?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "Custom")}"),
         Triple(Page.WIDGET, "Phone widget", "Preview, blocks to show, logo ${if (widget.showLogo) "on" else "off"}"),
         Triple(Page.HOMELAYOUT, "Home tab", "Cards, their order, and the Recent alerts count"),
+        Triple(Page.NAV, "Tabs and More", "On the bar: " + order.take(local.solwatch.app.watch.NavOrder.ON_BAR).joinToString { NavItems.of(it).label }),
         Triple(Page.DATA, "Data", "History kept $days days"),
     ) + (if (local.solwatch.app.BuildConfig.DEV) listOf(Triple(Page.DEV, "DEV", "Mock-ups and ideas with fake data (this build only)")) else emptyList())
     TopList(padding) {
-        item { Text("Settings", style = MaterialTheme.typography.headlineMedium) }
+        item { PageTitle("Settings", backTo, onBack) }
         rows.forEach { (page, title, summary) ->
             item(key = page.name) {
                 Card(modifier = Modifier.fillMaxWidth().clickable { open(page) }) {

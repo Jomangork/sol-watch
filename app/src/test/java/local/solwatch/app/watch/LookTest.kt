@@ -6,17 +6,17 @@ import org.junit.Test
 
 class LookTest {
     @Test
-    fun defaultsAreDarkGoldAndThePhonesClock() {
+    fun defaultsAreDarkStandardAndThePhonesClock() {
         val d = LookSettings()
         assertEquals(ThemeMode.DARK, d.mode)
-        assertEquals("gold", d.accent)
+        assertEquals("standard", d.accent)
         assertEquals(ClockMode.PHONE, d.clock)
     }
 
     @Test
-    fun theSixAccentsAreTheGamesOwnNames() {
-        assertEquals(listOf("Standard", "Teal", "Violet", "Rose", "Gold", "Mint"), Accents.all.map { it.label })
-        assertEquals(6, Accents.all.map { it.id }.toSet().size)
+    fun theNamedAccentsAreTheGamesOwnNamesPlusOrange() {
+        assertEquals(listOf("Standard", "Teal", "Violet", "Rose", "Gold", "Orange", "Mint"), Accents.all.map { it.label })
+        assertEquals(7, Accents.all.map { it.id }.toSet().size)
     }
 
     @Test
@@ -49,5 +49,46 @@ class LookTest {
         assertEquals("12:15 PM", Clock.minuteOfDay(ClockMode.H12, true, 12 * 60 + 15))
         assertEquals("07:00", Clock.minuteOfDay(ClockMode.PHONE, true, 7 * 60))
         assertTrue(Clock.minuteOfDay(ClockMode.H24, true, 1440 + 5).startsWith("00:05"))
+    }
+
+    @Test
+    fun colourCodesAcceptSixOrThreeDigitsWithOrWithoutAHash() {
+        assertEquals(0xFF8800, Accents.parseHex("FF8800"))
+        assertEquals(0xFF8800, Accents.parseHex(" #ff8800 "))
+        assertEquals(0xFF8800, Accents.parseHex("f80"))
+        assertEquals(null, Accents.parseHex("FF88"))
+        assertEquals(null, Accents.parseHex("GG8800"))
+        assertEquals(null, Accents.parseHex(""))
+        assertEquals(null, Accents.parseHex(null))
+    }
+
+    @Test
+    fun aTooDarkOrTooBrightColourIsNudgedIntoReadableRange() {
+        val dark = Accents.readable(0x101010)
+        val bright = Accents.readable(0xFFFFFF)
+        assertTrue(Accents.lightness(dark) >= Accents.MIN_LIGHT)
+        assertTrue(Accents.lightness(bright) <= Accents.MAX_LIGHT)
+        assertEquals(0xFF9A3C, Accents.readable(0xFF9A3C)) // a good colour is left alone
+        assertEquals(0x1E88E5, Accents.readable(0x1E88E5))
+    }
+
+    @Test
+    fun aCustomColourIsSavedAndUsedAndAnOldSaveStillLoads() {
+        val l = LookSettings(ThemeMode.DARK, Accents.CUSTOM, ClockMode.PHONE, customRgb = 0x1E88E5)
+        val back = LookSettings.fromJson(l.toJson())
+        assertEquals(l, back)
+        assertEquals(0x1E88E5, back.accentRgb)
+        assertEquals("Custom #1E88E5", back.accentLabel)
+        val old = LookSettings.fromJson("{\"mode\":\"LIGHT\",\"accent\":\"mint\",\"clock\":\"H24\"}")
+        assertEquals("mint", old.accent)
+        assertEquals(0x69DB9B, old.accentRgb)
+        assertEquals(Accents.CUSTOM_START, old.customRgb)
+    }
+
+    @Test
+    fun anUnknownAccentFallsBackToStandardButGoldAndCustomAreKept() {
+        assertEquals("gold", LookSettings.fromJson("{\"accent\":\"gold\"}").accent)
+        assertEquals("standard", LookSettings.fromJson("{\"accent\":\"nope\"}").accent)
+        assertEquals(Accents.CUSTOM, LookSettings.fromJson("{\"accent\":\"custom\",\"custom\":16744448}").accent)
     }
 }

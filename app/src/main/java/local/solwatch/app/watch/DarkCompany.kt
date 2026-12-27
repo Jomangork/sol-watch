@@ -37,6 +37,29 @@ object DarkCompany {
         day, nowMs, "return:$newsId", "/news", "Company",
     )
 
+    /** Alerts for changes seen in the company list that no news line told. Which alliance a company was in is not known here. More than [MANY] at once become one alert. */
+    fun statusAlerts(changes: List<DarkStatus.Change>, name: (Long) -> String, salvage: (Long) -> Salvage?, day: Double, nowMs: Long): List<Alert> =
+        changes.groupBy { it.dark }.flatMap { (dark, list) ->
+            val kind = if (dark) "company_dark" else "company_return"
+            val priority = if (dark) Priority.NORMAL else Priority.LOW
+            fun key(c: DarkStatus.Change) = (if (dark) "dark" else "return") + ":s${c.id}:${c.seenMs}"
+            if (list.size > MANY) listOf(Alert(
+                kind, priority, if (dark) "${list.size} companies went dark" else "${list.size} companies are back from dark",
+                list.map { name(it.id) }.sorted().joinToString(", ") + ". Seen in the company list since the last look.", day, nowMs, key(list[0]), "/companies", "Company",
+            )) else list.map { c ->
+                val n = name(c.id)
+                val left = if (dark) salvage(c.id)?.takeIf { it.count > 0 }?.let { " ${it.count} derelict spacecraft are up for salvage, about ${money(it.totalMillions)} in all (the first team to arrive takes it)." } ?: "" else ""
+                Alert(
+                    kind, priority, if (dark) "$n went dark" else "$n is back from dark",
+                    if (dark) "$n went dark after 14 days without activity.$left Its stations and sites are hidden, not lost: they come back if it returns."
+                    else "$n returned to business after a long silence. Its stations and sites, hidden while it was dark, show again.",
+                    day, nowMs, key(c), "/companies", "Company", who = Who.company(n),
+                )
+            }
+        }
+
+    private const val MANY = 4
+
     /** The derelicts left by [darkId] in a `/craft/map` reply: how many and their total `lootValue` in $M; null when the reply cannot be read. */
     fun salvage(craftMapBody: String, darkId: Long): Salvage? {
         val missions = runCatching { JSONObject(craftMapBody).optJSONArray("missions") }.getOrNull() ?: return null

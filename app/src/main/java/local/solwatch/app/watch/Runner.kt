@@ -142,7 +142,7 @@ class Runner(
         return Glance.build(
             wallMs(), meInfo, snapshot?.job, snapshot?.job?.let { nameOf(it.techId) }, lastCraft, clock,
             job2 = snapshot?.job2, tech2Name = snapshot?.job2?.let { nameOf(it.techId) }, slot2 = research2Watch.slotSeen,
-            breakIns = snapshot?.breakIns, nextTryDay = breakInWatch.nextTryDay, attention = attention.lines().map { it.title },
+            breakIns = snapshot?.breakIns, nextTryDay = breakInWatch.nextTryDay, attention = attention.redLines().map { it.title },
             offline = problem ?: provisionalProblem(),
             queue = ResearchQueueEstimate.build(queue.orEmpty(), listOf(snapshot?.job, snapshot?.job2), tn, clock?.timeScale),
             scoreBase = ScoreDay.base(scoreState, wallMs()),
@@ -239,6 +239,7 @@ class Runner(
         if (stopped == null) doTick()
         if (Check.CALENDAR in active.seconds) updateCalendar()
 
+        if (stopped == null) darkStatusAlerts()
         if (stopped == null) alerts += evaluateMyAlerts()
         while (true) alerts += (external.poll() ?: break)
 
@@ -300,6 +301,9 @@ class Runner(
             saveIfChanged(st, STATE_STANDING, standingWatch.snapshotJson())
             saveIfChanged(st, STATE_HALCYON, halcyonWatch.snapshotJson())
             saveIfChanged(st, STATE_GUARD, guardWatch.snapshotJson())
+            saveIfChanged(st, STATE_STANDING_LAUNCH, standingLaunchWatch.snapshotJson())
+            saveIfChanged(st, STATE_SHIP_ORGANICS, shipOrganics.snapshotJson())
+            saveIfChanged(st, STATE_CODEX, codex.snapshotJson())
             saveIfChanged(st, STATE_SEED, seedWatch.snapshotJson())
             saveIfChanged(st, YardCardWatcher.STATE, yardCardWatch.snapshotJson())
             saveIfChanged(st, STATE_GAMEVERSION, gameVersion.snapshotJson())
@@ -307,6 +311,7 @@ class Runner(
             saveIfChanged(st, STATE_GIFT, giftWatch.snapshotJson())
             saveIfChanged(st, STATE_BADGES, badgeWatch.snapshotJson())
             saveIfChanged(st, STATE_NEWS, newsWatch.snapshotJson())
+            saveIfChanged(st, DarkStatus.STATE, darkStatus.snapshotJson())
             saveIfChanged(st, STATE_FLIGHTS, fleetFlights.snapshotJson())
             saveIfChanged(st, STATE_ELEVATOR, elevatorCargo.snapshotJson())
             saveIfChanged(st, STATE_DEALS, dealsWatch.snapshotJson())
@@ -367,7 +372,16 @@ class Runner(
             scheduler.setTimer(Check.ME, time.nowMs() + 5_000) // d24: a job ended or started, so the bank and the draws changed
         }
         runCatching { ScoreParts.fromResearch(bodyOf(result), programIds) }.getOrNull()?.takeIf { programIds.isNotEmpty() }?.let { notePart(it) }
-        alerts += research2Watch.update(snap.job2, names ?: TechNames(), clock, wallMs())
+        run { // 0.5.1d3: the lab has been idle for a while (amber on the card)
+            val now = wallMs()
+            val since = AttentionSources.labIdleSince(labIdleSince, snap.job == null, now)
+            if (since != labIdleSince) { labIdleSince = since; runCatching { store?.saveState(STATE_LAB_IDLE, (since ?: 0L).toString()) } }
+            attention.set("lab", AttentionSources.labIdle(since, now), now)
+            // dev build only: the Dev page's switch puts one made-up amber line on the card so its look can be judged on the phone
+            val dev = if (local.solwatch.app.BuildConfig.DEV) runCatching { store?.loadState(AttentionSources.DEV_TEST_STATE) == "1" }.getOrDefault(false) else false
+            attention.set("devtest", if (dev) listOf(AttentionSources.devTestLine()) else emptyList(), now)
+        }
+        alerts += research2Watch.update(snap.job2, names ?: TechNames(), clock, wallMs(), snap.job)
         alerts += breakInWatch.update(snap.breakIns, clock, wallMs())
         saveGlance()
         if (result is ApiResult.Ok || queue == null) refreshQueue(Check.RESEARCH)
@@ -457,6 +471,7 @@ class Runner(
         defenseIncidents = state.incidents
         defenseHits = state.outpostHits(myId)
         alerts += hazards.update(state, ctx, clock, wallMs())
+        attention.set("repairs", hazards.attentionLines(clock, wallMs()), wallMs())
         hazardsKnown = true
         scheduler.done(Check.DEFENSE, time.nowMs())
         scheduler.clearTimer(Check.DEFENSE)
@@ -479,6 +494,7 @@ class Runner(
         } catch (e: JSONException) {
             return badData(Check.CONTRACTS)
         }
+        alerts += codex.tips(CodexParse.tips(state.offers), clock, wallMs())
         alerts += contractsWatch.update(state, myId, contractFilter, clock, wallMs(), if (wallMs() < maxedUntilMs) maxedNotes else emptyMap())
         scheduler.done(Check.CONTRACTS, time.nowMs())
     }
@@ -572,14 +588,28 @@ class Runner(
 
     /** d16: a company went dark (or came back). An unallied one leaves derelicts: one read of `/craft/map` (only then) gives their salvage value. */
     private fun darkAlerts(rows: List<NewsRow>) {
-        for (r in rows) DarkCompany.parseReturn(r)?.let { alerts += DarkCompany.returnAlert(it, r.id, r.day, wallMs()) }
-        val events = rows.mapNotNull { DarkCompany.parse(it) }
+        if (rows.isNotEmpty()) companyListAt = Long.MIN_VALUE // Intel should follow soon: read the company list again
+        fun fresh(id: Long?, name: String, dark: Boolean) =
+            (id ?: companyNames.entries.firstOrNull { it.value == name }?.key)?.let { darkStatus.news(it, dark, wallMs()) } ?: true
+        for (r in rows.sortedBy { it.id }) DarkCompany.parseReturn(r)?.let { if (fresh(r.companyId, it, false)) alerts += DarkCompany.returnAlert(it, r.id, r.day, wallMs()) }
+        val events = rows.mapNotNull { DarkCompany.parse(it) }.filter { fresh(it.companyId, it.name, true) }
         if (events.isEmpty()) return
         val craftBody = if (events.any { !it.allied && it.companyId != null }) read("/craft/map", Check.NEWS, optional = true)?.let { bodyOf(it) } else null
         for (e in events) {
             val s = if (!e.allied && e.companyId != null && craftBody != null) runCatching { DarkCompany.salvage(craftBody, e.companyId) }.getOrNull() else null
             alerts += DarkCompany.alert(e, s, rows.first { it.id == e.newsId }.day, wallMs())
         }
+    }
+
+    /** 0.5.1d21: companies whose status changed without a Solar News line. One read of `/craft/map` for the derelicts, only when one went dark. */
+    private fun darkStatusAlerts() {
+        val changes = darkStatus.due(wallMs())
+        if (changes.isEmpty()) return
+        val craftBody = if (changes.any { it.dark }) read("/craft/map", Check.NEWS, optional = true)?.let { bodyOf(it) } else null
+        alerts += DarkCompany.statusAlerts(
+            changes, { companyNames[it] ?: "Company #$it" }, { id -> craftBody?.let { DarkCompany.salvage(it, id) } },
+            clock?.gameDayAt(wallMs()) ?: 0.0, wallMs(),
+        )
     }
 
     /** `/account` (about 0.4 KiB): the daily login gift. A timer reads it again at the last-call mark. */
@@ -701,12 +731,18 @@ class Runner(
     val gameVersion: GameVersionWatcher = restoreOr(STATE_GAMEVERSION, { GameVersionWatcher.restore(it) }) { GameVersionWatcher() }
     val newPlaces: NewPlacesWatcher = restoreOr(STATE_NEWPLACES, { NewPlacesWatcher.restore(it) }) { NewPlacesWatcher() }
     val badgeWatch: BadgeWatcher = restoreOr(STATE_BADGES, { BadgeWatcher.restore(it) }) { BadgeWatcher() }
+    val darkStatus: DarkStatus = restoreOr(DarkStatus.STATE, { DarkStatus.restore(it) }) { DarkStatus() }
     val newsWatch: NewsWatcher = restoreOr(STATE_NEWS, { NewsWatcher.restore(it) }) { NewsWatcher() }
     val ballotWatch: BallotWatcher = restoreOr(STATE_BALLOT, { BallotWatcher.restore(it) }) { BallotWatcher() }
     val standingWatch: StandingWatcher = restoreOr(STATE_STANDING, { StandingWatcher.restore(it) }) { StandingWatcher() }
     val halcyonWatch: HalcyonWatcher = restoreOr(STATE_HALCYON, { HalcyonWatcher.restore(it) }) { HalcyonWatcher() }
     val seedWatch: SeedShipWatcher = restoreOr(STATE_SEED, { SeedShipWatcher.restore(it) }) { SeedShipWatcher() }
     val guardWatch: GuardWatcher = restoreOr(STATE_GUARD, { GuardWatcher.restore(it) }) { GuardWatcher() }
+    /** d7: power share per place from the last `/industry` read; a place at 90% or more is covered by its own power alert, not by a list of sites. */
+    private var powerShareNow: Map<String, Double> = emptyMap()
+    val shipOrganics: ShipOrganicsWatcher = restoreOr(STATE_SHIP_ORGANICS, { ShipOrganicsWatcher.restore(it) }) { ShipOrganicsWatcher() }
+    val codex: CodexWatcher = restoreOr(STATE_CODEX, { CodexWatcher.restore(it) }) { CodexWatcher() }
+    val standingLaunchWatch: StandingLaunchWatcher = restoreOr(STATE_STANDING_LAUNCH, { StandingLaunchWatcher.restore(it) }) { StandingLaunchWatcher() }
     val giftWatch: DailyGiftWatcher = restoreOr(STATE_GIFT, { DailyGiftWatcher.restore(it) }) { DailyGiftWatcher() }
     private var ballotNow: BallotState? = null
     val contractsWatch: ContractWatcher = restoreOr(STATE_CONTRACTS, { ContractWatcher.restore(it) }) { ContractWatcher() }
@@ -718,6 +754,7 @@ class Runner(
     val hazards: HazardWatcher = restoreOr(STATE_HAZARDS, { HazardWatcher.restore(it) }) { HazardWatcher() }
     private var safeModeNow: Map<Long, Long?> = emptyMap()
     private var missionNamesNow: Map<Long, String> = emptyMap()
+    private var labIdleSince: Long? = runCatching { store?.loadState(STATE_LAB_IDLE)?.toLongOrNull()?.takeIf { it > 0 } }.getOrNull()
     private var hazardsKnown = false
     /** Alerts made outside the watcher (a new app version), added by the service; taken into the next step so they are saved and shown. */
     val external = java.util.concurrent.ConcurrentLinkedQueue<Alert>()
@@ -780,6 +817,7 @@ class Runner(
         }
         runCatching { PowerState.parse(bodyOf(result)) }.getOrNull()?.let { ps ->
             ps.rulesDay?.let { powerRulesDay = it }
+            powerShareNow = ps.places.associate { it.placeId to it.share }
             alerts += powerWatch.update(ps, placeNames, clock, wallMs())
             attention.set("life", ps.places.filter { it.lifeShare < 0.9999 }.map { pl ->
                 val n = placeNames[pl.placeId] ?: GameText.tidy(pl.placeId)
@@ -809,7 +847,7 @@ class Runner(
         val sites = runCatching { SitesParse.sites(bodyOf(flowsResult)) }.getOrNull() ?: return
         val keeps = runCatching { IndustryParse.keepLimits(bodyOf(result)) }.getOrNull() ?: emptyMap()
         val qty = stock.associate { "${it.placeId}|${it.goodId}" to it.qty }
-        alerts += siteRun.update(sites, keeps, qty, crew, known.mapValues { it.value.name }, placeNames, clock, wallMs(), defenseIncidents, defenseHits).map { a ->
+        alerts += siteRun.update(sites, keeps, qty, crew, known.mapValues { it.value.name }, placeNames, clock, wallMs(), defenseIncidents, defenseHits, powerShareNow).map { a ->
             // a stop at a place whose crews walked off the job (Solar News, Clear Sky): say so instead of leaving a puzzling crew reason
             val note = if (a.kind == "site_stopped" || a.kind == "site_stopped_again") newsWatch.walkOffNote(a.title, wallMs()) else null
             // d48: the same for a power cut by saboteurs; the game labels it "staffing", so drop the "possibly a hazard hit or a walkout" guess
@@ -820,6 +858,7 @@ class Runner(
                 else -> a
             }
         }
+        attention.set("repeatstop", siteRun.repeatLines(wallMs()), wallMs())
     }
 
     private var goods: Map<String, GoodInfo>? = null
@@ -915,6 +954,15 @@ class Runner(
         missionNamesNow = data.missions.associate { it.id to it.name }
         alerts += craft.update(data, myId, clock, wallMs())
         alerts += CommsLimit.alerts(data.missions, myId, clock, wallMs())
+        // 0.5.1d3: escape capsules (red) and safe mode we set ourselves (amber) on the card
+        val craftLines = CraftWatcher.attentionLines(data, data.missions.associate { it.id to it.name })
+        attention.set("capsules", craftLines.filter { it.group == "capsules" }, wallMs())
+        attention.set("safe", craftLines.filter { it.group == "safe" }, wallMs())
+        // 0.5.1d2: standing launches that skipped twice or paused (same read, no extra cost)
+        runCatching { StandingLaunchParse.parse(bodyOf(result)) }.getOrNull()?.let { items ->
+            alerts += standingLaunchWatch.update(items, { id -> placeNames[id] ?: GameText.tidy(id) }, clock, wallMs())
+            attention.set("standing", standingLaunchWatch.attentionLines(items) { id -> placeNames[id] ?: GameText.tidy(id) }, wallMs())
+        }
         val organics = CrewOrganics.alerts(data.missions, myId, sustainDaysNow, placeNames, clock, wallMs())
         alerts += organics
         if (sustainDaysNow != null) attention.set("organics", organics.map { AttentionLine("organics", it.title, it.text) }, wallMs())
@@ -936,10 +984,9 @@ class Runner(
         }
         lastMapBody = bodyOf(result)
         // d43: the Intel tab's lists, from the same read (nothing extra fetched)
-        // d55: only the dev build has an Intel tab, so only it works the lists out and saves them
-        if (local.solwatch.app.BuildConfig.DEV) runCatching {
-            val built = Intel.build(bodyOf(result), myId, companyNames, companyKinds, unitNames, placeNames, clock, wallMs())
-            val (withDone, memory) = Intel.remember(built, runCatching { store?.loadState(Intel.MEMORY_STATE) }.getOrNull(), wallMs())
+        runCatching {
+            val built = Intel.build(bodyOf(result), myId, companyNames, companyKinds, unitNames, placeNames, clock, wallMs(), darkStatus.dark)
+            val (withDone, memory) = Intel.remember(built, runCatching { store?.loadState(Intel.MEMORY_STATE) }.getOrNull(), wallMs(), darkStatus.dark)
             if (memory != intelMemory) { intelMemory = memory; runCatching { store?.saveState(Intel.MEMORY_STATE, memory) } }
             Intel.toJson(withDone)
         }.getOrNull()?.let { j ->
@@ -994,6 +1041,21 @@ class Runner(
         // d26: our seed ship's flight (same read, no extra cost)
         if (myId != null) runCatching { SeedParse.moves(body, myId, { id -> placeNames[id] ?: GameText.tidy(id) }) }.getOrNull()?.let { moves ->
             alerts += seedWatch.update(moves, clock, wallMs())
+        }
+        // d7: organic supplies aboard our ships and the alliance Navy (same read, no extra cost)
+        runCatching { ShipOrganicsParse.parse(body) }.getOrNull()?.let { ships ->
+            val pn = { id: String -> placeNames[id] ?: openSpace(id) ?: segName(id) ?: GameText.tidy(id) }
+            // 0.5.1d8: what the place holds in organics and any delivery on its way, so the alert says whether help is near
+            val hereNote = { place: String ->
+                val held = stockQtyNow["$place|crew_supplies"]
+                val c = clock
+                val soon = if (c == null) null else (craftDeliveries + industryDeliveries).filter { it.placeId == place && !it.arriveDay.isNaN() && it.arriveDay >= c.gameDayAt(wallMs()) }.minByOrNull { it.arriveDay }
+                val a1 = if (held == null) "" else "This place holds ${GameText.tonnes(held)} of organics."
+                val a2 = if (soon == null || c == null) "" else " A delivery of ${GameText.tonnes(soon.qty)} arrives in ${ResearchWatcher.durationText(((soon.arriveDay - c.gameDayAt(wallMs())) * 24.0 / c.timeScale))}."
+                a1 + a2
+            }
+            alerts += shipOrganics.update(ships, pn, clock, wallMs(), hereNote)
+            attention.set("shiporg", shipOrganics.attentionLines(ships, pn, clock, hereNote), wallMs())
         }
         // guard duties: a fleet chasing on its own (same read, no extra cost)
         runCatching { GuardParse.parse(body) }.getOrNull()?.let { items ->
@@ -1061,15 +1123,17 @@ class Runner(
 
     /**
      * Every company's name from `/companies`, so a fleet alert says "Random Sums" and not "Company #15" when that company never
-     * spoke in chat. Optional: a failed read just leaves the numbers. Read at most every 6 hours (304 when unchanged).
+     * spoke in chat. Optional: a failed read just leaves the numbers. Read at most every hour (304 when unchanged),
+     * so a company that went dark or came back shows within about an hour.
      */
     private fun ensureCompanyNames(owner: Check) {
-        if (!stale(companyListAt, 6 * 3_600_000L)) return
-        companyListAt = time.nowMs() - 6 * 3_600_000L + RETRY_CONTEXT_MS // on failure, try again soon
+        if (!stale(companyListAt, 3_600_000L)) return
+        companyListAt = time.nowMs() - 3_600_000L + RETRY_CONTEXT_MS // on failure, try again soon
         val r = read("/companies", owner, optional = true) ?: return
         runCatching { CombatParse.companyNames(bodyOf(r)) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { names ->
             names.forEach { (id, name) -> companyNames.putIfAbsent(id, name) }
             runCatching { CombatParse.companyKinds(bodyOf(r)) }.getOrNull()?.let { companyKinds.putAll(it) }
+            runCatching { CombatParse.companyDark(bodyOf(r)) }.getOrNull()?.let { darkStatus.look(it, myId, wallMs()) }
             runCatching { GameLogo.piratesFrom(bodyOf(r)) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let(onPirates)
             runCatching { GameLogo.navyOfFrom(bodyOf(r)) }.getOrNull()?.let { navyOf = it; applyNavyLogos() }
             companyListAt = time.nowMs()
@@ -1116,6 +1180,11 @@ class Runner(
         runCatching { CombatParse.markedHostile(bodyOf(r)) }.getOrNull()?.let {
             marked = it
             marksAt = time.nowMs()
+        }
+        // 0.5.1d8: codex finds, from the same read (no extra traffic)
+        runCatching { CodexParse.finds(bodyOf(r)) }.getOrNull()?.let { f ->
+            alerts += codex.update(f, clock, wallMs())
+            attention.set("codex", codex.attentionLines(f), wallMs())
         }
         // d25: branded terrorists are fair game for the UEG Navy and in Earth and Moon space; read with the marks, half-hourly
         val me = myId ?: return
@@ -1443,6 +1512,10 @@ class Runner(
         const val STATE_STANDING = "standing_watch"
         const val STATE_HALCYON = "halcyon_watch"
         const val STATE_GUARD = "guard_watch"
+        const val STATE_SHIP_ORGANICS = "ship_organics_watch"
+        const val STATE_CODEX = "codex_watch"
+        const val STATE_STANDING_LAUNCH = "standing_launch_watch"
+        const val STATE_LAB_IDLE = "lab_idle_since"
         const val STATE_SEED = "seed_watch"
         const val STATE_GAMEVERSION = "game_version"
         const val STATE_NEWPLACES = "new_places"

@@ -83,6 +83,8 @@ class SiteWatcher(
     private val announced = LinkedHashMap<String, Long>() // "siteId|state" -> when
     /** d27: when each stopped group (place + sites) was last told, for the "stopped again" line (kept in memory only; a restart forgets it). */
     private val stopTold = HashMap<String, MutableList<Long>>()
+    /** 0.5.1d8: the title of each repeating stop, for the one roll-up line that replaces the 3rd and later alerts. */
+    private val stopTitle = HashMap<String, String>()
     private val slow = LinkedHashMap<Long, Posted>()
     /** d34: sites stopped for want of any crew that were already told once; told again only after they ran or got crew. */
     private val noCrew = LinkedHashSet<Long>()
@@ -104,6 +106,7 @@ class SiteWatcher(
         nowMs: Long,
         incidents: List<HazardIncident> = emptyList(),
         hits: List<OutpostHit> = emptyList(),
+        powerShare: Map<String, Double> = emptyMap(),
     ): List<Alert> {
         if (clock == null) return emptyList()
         val first = !seeded
@@ -138,10 +141,13 @@ class SiteWatcher(
         for (s in sites) {
             val held = s.heldBy
             if (held.isEmpty() || held in IGNORED) continue
+            // d7: at a place with 90% or more of its power, a power-held site is demand-limited; the place's own power alert covers real shortages
+            if (held == "power" && (powerShare[s.placeId] ?: 0.0) >= 0.9) continue
             if (held == "staffing" && atKeepLimit(s)) continue // the game says staffing, the real cause is our keep limit
             val rawPct = if (s.nominal > 0) 100 * s.output / s.nominal else null
-            // d36: under 1% of nominal is stopped (it would print as "0%")
-            val state = if (s.output > 0 && (rawPct == null || rawPct >= 1.0)) "slowed" else "stopped"
+            // d7: "stopped" means making nothing at all. A site making a trickle of an inflated nominal (a refinery sized far above
+            // what its neighbours use) is demand-limited, not stalled: Asgard, 24 Dec 2026, 8 of 11 "stopped" sites were producing.
+            val state = if (s.output > 0) "slowed" else "stopped"
             if (state == "stopped") stoppedNow += s.siteId
             val power = held == "power"
             val reason = if (power) "power" else "$held/$state" // d36: a power-held site flips between stopped and slowed
@@ -248,6 +254,9 @@ class SiteWatcher(
                 times.removeAll { nowMs - it > DAY_MS }
                 again = times.size
                 times += nowMs
+                stopTitle["$place:$ids"] = title
+                // 0.5.1d8: the 1st stop is loud, the 2nd is a quiet "again", the 3rd and later are folded into one card line (repeatLines)
+                if (again >= 2) continue
             }
             out += Alert(
                 if (state == "stopped") (if (again > 0) "site_stopped_again" else "site_stopped") else "site_slowed", if (state == "stopped" && again == 0) Priority.NORMAL else Priority.LOW,
@@ -256,7 +265,16 @@ class SiteWatcher(
             )
         }
         stopTold.entries.removeAll { e -> e.value.isEmpty() || nowMs - e.value.last() > DAY_MS }
+        stopTitle.keys.retainAll(stopTold.keys)
         return out
+    }
+
+    /** 0.5.1d8: one amber line per site group that has stopped 3 or more times in 24 hours (its further alerts stay quiet). */
+    fun repeatLines(nowMs: Long): List<AttentionLine> = stopTold.entries.filter { e ->
+        e.value.count { nowMs - it <= DAY_MS } >= 3
+    }.map { e ->
+        val n = e.value.count { nowMs - it <= DAY_MS }
+        AttentionLine("sites", "Keeps stopping: ${stopTitle[e.key] ?: "a site"}", "Stopped $n times in 24 hours. Only the first two get an alert; fix the input to stop it.", amber = true, key = "repeatstop:${e.key}", snooze = true)
     }
 
     private fun whyText(s: SiteLine, state: String, crew: Map<String, Pair<Double, Double>>?, stockQty: Map<String, Double>, name: (String) -> String, hazard: String? = null): String = when (s.heldBy) {

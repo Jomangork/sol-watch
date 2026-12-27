@@ -11,6 +11,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.Alignment
+import local.solwatch.app.watch.LookSettings
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -51,6 +64,8 @@ fun LookCard() {
             }
         }
         Text("The colour names are the game's own interface themes.", style = MaterialTheme.typography.bodySmall)
+        CustomAccent(look) { Graph.setLook(context, it) }
+        AccentPreview(Color(0xFF000000.toInt() or look.accentRgb))
     }
     Section("Clock and times") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -67,5 +82,49 @@ fun LookCard() {
         }
         Text("Applies to the phone widget and the Coming up list in Alerts. On the widget the clock choice is used in every list: \"5:42 PM\" for anything within 23 hours of now, \"Sat 5:42 PM\" within a week, \"8 Dec\" further away. Across midnight, a time within 23 hours gets a marker like on a flight arrival: \"1:15 AM +1\" is tomorrow, \"11:10 PM -1\" is yesterday. In Alerts it decides which comes first, the countdown or the clock time.", style = MaterialTheme.typography.bodySmall)
     }
+    }
+}
+
+/** 0.5.1d4: type a colour code (such as FF8800) and use it as the accent. Colours too dark or too bright to read are nudged into range. */
+@Composable
+private fun CustomAccent(look: LookSettings, onPick: (LookSettings) -> Unit) {
+    var text by remember { mutableStateOf(Accents.hex(look.customRgb)) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val parsed = Accents.parseHex(text)
+    val used = parsed?.let { Accents.readable(it) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Custom colour", style = MaterialTheme.typography.titleSmall)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF000000.toInt() or (used ?: look.customRgb)))) {}
+            OutlinedTextField(
+                value = text, onValueChange = { text = it.take(7); note = null }, singleLine = true,
+                label = { Text("Colour code") }, prefix = { Text("#") },
+                isError = text.isNotBlank() && parsed == null,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                modifier = Modifier.weight(1f),
+            )
+            Button(enabled = parsed != null, onClick = {
+                val p = parsed ?: return@Button
+                val u = Accents.readable(p)
+                note = if (u != (p and 0xFFFFFF)) "Too ${if (Accents.lightness(p) < 0.5) "dark" else "bright"} to read well, so it was changed to #${Accents.hex(u)}." else null
+                onPick(look.copy(accent = Accents.CUSTOM, customRgb = p and 0xFFFFFF))
+            }) { Text(if (look.accent == Accents.CUSTOM) "Update" else "Use it") }
+        }
+        Text(
+            note ?: if (text.isNotBlank() && parsed == null) "Six letters or digits, 0 to 9 and A to F, like FF8800." else "Six characters, like FF8800 (orange). A short form like F80 works too.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+/** A small stand-in for the app's buttons and chips in the chosen colour, so a pick can be judged before leaving the page. */
+@Composable
+private fun AccentPreview(accent: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Preview", style = MaterialTheme.typography.bodySmall)
+        Button(onClick = {}) { Text("Button") }
+        OutlinedButton(onClick = {}) { Text("Outline") }
+        FilterChip(selected = true, onClick = {}, label = { Text("Chip") })
+        Row(Modifier.size(14.dp).clip(CircleShape).background(accent)) {}
     }
 }

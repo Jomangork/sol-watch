@@ -24,6 +24,7 @@ data class Offer(
     val id: String, val tier: String?, val kind: String, val client: String, val title: String,
     val money: Double, val rp: Double, val postedDay: Double?, val expiresDay: Double?,
     val factionId: String?, val standingGain: Double?, val standingRival: Double?, val targetCompanyId: Long?,
+    val storyId: String? = null,
 ) {
     /** Offers to repair a craft: not part of the digest. UNVERIFIED shape (no repair offer in the saved reply). */
     val isRepair: Boolean get() = kind.contains("repair", ignoreCase = true) || title.startsWith("Repair ", ignoreCase = true)
@@ -48,6 +49,7 @@ object ContractsParse {
                     r?.optDouble("money", 0.0) ?: 0.0, r?.optDouble("rp", 0.0) ?: 0.0,
                     x.num("postedDay"), x.num("expiresDay"), x.optString("factionId").ifEmpty { null },
                     st?.num("gain"), st?.num("rival"), if (x.has("targetCompanyId") && !x.isNull("targetCompanyId")) x.optLong("targetCompanyId") else null,
+                    x.optString("storyId").ifEmpty { null },
                 )
             }
         }
